@@ -28,12 +28,14 @@ and a collection of small games. Each reference game lives in its own folder und
 - `games/mixture-methods-lab/` — a React + Vite guided-sim chapter game using
   `@learn-loop/core` scenarios plus the shared `GuidedLabViewport` 9:16 template.
   It is also an explicit scoped-workspace consumer.
-- `games/invisible-particle-detective/` — a React + Vite bespoke cause-and-effect
-  discovery game (Class 6: solutions, suspensions, colloids). A scoped-workspace
-  consumer that imports the `@learn-loop/core` ExperimentLab engine (reducer +
-  analyzer + validator) as its brain and hand-builds a dark-glowing-lab UI (the
-  Tyndall beam is the hero). Run workspace commands from the repo root. Its only
-  committed test is the `validateExperimentMission` content gate.
+- `games/invisible-particle-detective/` — a React + Vite cause-and-effect
+  discovery game (Class 6: solutions, suspensions, colloids), and the polished,
+  postable gold-standard reference for the ExperimentLab archetype. A
+  scoped-workspace consumer that supplies a validated `ExperimentGame` (its brain
+  is the `@learn-loop/core` reducer + analyzer + validator) and renders it through
+  the shared `ExperimentLabViewport` from `@learn-loop/core/ui` — the Tyndall beam
+  is the hero. Run workspace commands from the repo root. Its only committed test
+  is the `validateExperimentMission` content gate.
 
 ## Game-creation skills
 

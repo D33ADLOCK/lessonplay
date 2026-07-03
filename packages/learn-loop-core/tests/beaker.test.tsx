@@ -52,4 +52,13 @@ describe("Beaker", () => {
     expect(container.querySelector(".beaker__liquid.is-milky")).not.toBeNull();
     expect(container.querySelectorAll(".curd").length).toBeGreaterThan(0);
   });
+
+  it("draws the beam lamp only when showLamp is set", () => {
+    const { container: off } = render(<Beaker visual="none" cloudy={false} />);
+    expect(off.querySelector(".lamp")).toBeNull();
+    const { container: on } = render(
+      <Beaker visual="beam" cloudy showLamp />,
+    );
+    expect(on.querySelector(".lamp")).not.toBeNull();
+  });
 });

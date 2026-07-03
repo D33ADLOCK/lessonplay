@@ -13,6 +13,7 @@ export function Beaker({
   cloudy,
   animating = false,
   gasLabel,
+  showLamp = false,
 }: {
   readonly visual: ExperimentVisual;
   /** Hint for the resting liquid look; the beam is what actually teaches. */
@@ -21,6 +22,12 @@ export function Beaker({
   readonly animating?: boolean;
   /** Short gas token chipped onto the escaping bubbles, e.g. "H₂". */
   readonly gasLabel?: string;
+  /**
+   * Draw the side lamp that fires the Tyndall beam. Only meaningful for games
+   * that actually use the `beam` visual; games that never scatter light (e.g. an
+   * acid/base bench) would otherwise show a stray dark box beside the glass.
+   */
+  readonly showLamp?: boolean;
 }) {
   const beam = visual === "beam";
   const settle = visual === "settle";
@@ -109,10 +116,13 @@ export function Beaker({
       {/* gas identity chip riding above the escaping bubbles */}
       {gas && gasLabel && <div className="gas-chip">{gasLabel} ↑</div>}
 
-      {/* the lamp that fires the beam, drawn outside the glass */}
-      <div className={`lamp ${beam ? "is-on" : ""}`} aria-hidden>
-        <div className="lamp__bulb" />
-      </div>
+      {/* the lamp that fires the beam, drawn outside the glass — only for games
+          that use the Tyndall beam at all */}
+      {showLamp && (
+        <div className={`lamp ${beam ? "is-on" : ""}`} aria-hidden>
+          <div className="lamp__bulb" />
+        </div>
+      )}
     </div>
   );
 }

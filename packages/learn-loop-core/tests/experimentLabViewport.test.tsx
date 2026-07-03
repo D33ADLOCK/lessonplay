@@ -94,6 +94,37 @@ describe("ExperimentLabViewport", () => {
     expect(screen.getByText("Smoke Lab")).toBeInTheDocument();
   });
 
+  it("draws the Tyndall lamp only for games that use the beam visual", () => {
+    // Smoke Lab scatters light, so the side lamp is real apparatus.
+    const { container: withBeam } = render(
+      <ExperimentLabViewport game={smokeGame} />,
+    );
+    expect(withBeam.querySelector(".lamp")).not.toBeNull();
+
+    // A bench with no beam anywhere must not show a stray lamp box.
+    const noBeam: ExperimentGame = {
+      ...smokeGame,
+      definition: {
+        ...smokeGame.definition,
+        ruleSet: {
+          ...smokeGame.definition.ruleSet,
+          rules: smokeGame.definition.ruleSet.rules.map((rule) => ({
+            ...rule,
+            effect: { ...rule.effect, visual: "none" as const },
+          })),
+          defaultEffect: {
+            ...smokeGame.definition.ruleSet.defaultEffect,
+            visual: "none" as const,
+          },
+        },
+      },
+    };
+    const { container: withoutBeam } = render(
+      <ExperimentLabViewport game={noBeam} />,
+    );
+    expect(withoutBeam.querySelector(".lamp")).toBeNull();
+  });
+
   it("drives a probe into the grid and a correct call through to the reveal", async () => {
     const user = userEvent.setup();
     render(<ExperimentLabViewport game={smokeGame} />);

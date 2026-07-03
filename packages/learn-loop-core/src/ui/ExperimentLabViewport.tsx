@@ -84,6 +84,17 @@ export function ExperimentLabViewport({
     [game.categories],
   );
 
+  // The Tyndall lamp is apparatus, not decoration: only draw it for games that
+  // actually scatter light. An acid/base bench never fires a beam, so the lamp
+  // would just be a stray box beside the glass.
+  const usesBeam = useMemo(() => {
+    const { ruleSet } = game.definition;
+    return (
+      ruleSet.defaultEffect.visual === "beam" ||
+      ruleSet.rules.some((rule) => rule.effect.visual === "beam")
+    );
+  }, [game.definition]);
+
   // The staged "aha moment" payoff, derived by the pure, tested reveal model. The
   // viewport is a shallow shell over it: it only stages (CSS per-beat delay) and
   // styles the beats, never re-deriving the goal-kind branching here.
@@ -150,6 +161,7 @@ export function ExperimentLabViewport({
           cloudy={session.cloudy}
           animating={session.busy}
           gasLabel={session.activeGasLabel}
+          showLamp={usesBeam}
         />
         <p className={`reading ${session.busy ? "is-live" : ""}`}>
           {session.reading ?? "Pick a tool below to test this sample."}

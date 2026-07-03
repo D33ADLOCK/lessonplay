@@ -103,6 +103,7 @@ export function ExperimentLabViewport({
   // always be closed. Local UI state — revealed-hint count still lives in the
   // session reducer; this only tracks whether the panel is open.
   const [hintsOpen, setHintsOpen] = useState(false);
+  const hintsAvailable = session.interactive || session.predicting;
 
   const categoryById = useMemo(
     () => new Map(game.categories.map((c) => [c.id, c])),
@@ -240,7 +241,7 @@ export function ExperimentLabViewport({
         {level.hints.length > 0 && (
           <button
             className="btn btn--ghost"
-            disabled={!session.interactive}
+            disabled={!hintsAvailable}
             onClick={() => {
               // Reveal the first hint on the first open; reopening just re-shows
               // what's already been unlocked.
@@ -272,7 +273,7 @@ export function ExperimentLabViewport({
         )}
       </footer>
 
-      {hintsOpen && session.interactive && state.hintsRevealed > 0 && (
+      {hintsOpen && hintsAvailable && state.hintsRevealed > 0 && (
         <Overlay>
           <h2 className="card__title">Hints</h2>
           <div className="hints">

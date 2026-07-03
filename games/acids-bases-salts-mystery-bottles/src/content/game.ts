@@ -272,6 +272,22 @@ export const acidsBasesSaltsBench: ExperimentDefinition = {
   },
 };
 
+const allBottleIds = [
+  "bottle-hcl",
+  "bottle-naoh",
+  "bottle-washing-soda",
+  "bottle-nacl",
+  "bottle-sugar",
+] as const;
+
+const bottleCategoryIds = [
+  "acid",
+  "base",
+  "carbonate",
+  "neutral-salt",
+  "non-conductor",
+] as const;
+
 /**
  * The full "Mystery Bottles" chapter game on {@link acidsBasesSaltsBench}: a
  * guided → hinted → open classify ladder, then two transformation activities on
@@ -343,7 +359,11 @@ export const game: ExperimentGame = {
         "A strong red and a low number both point the same way — toward the sour, reactive end of the range.",
       sampleIds: ["bottle-hcl", "bottle-naoh"],
       toolIds: ["litmus", "ph-paper"],
-      goal: { classifyIds: ["bottle-hcl"], categoryIds: ["acid", "base"] },
+      goal: {
+        kind: "classify",
+        classifyIds: ["bottle-hcl"],
+        categoryIds: ["acid", "base"],
+      },
       scaffolding: "guided",
       predictionRequired: false,
       hints: [{ id: "h1", text: "Red and blue are opposite ends of the litmus story." }],
@@ -353,23 +373,12 @@ export const game: ExperimentGame = {
       title: "The lookalikes",
       intro:
         "Five bottles now. Two of them fool the litmus strip and the pH paper — one test will never be enough. Combine causes to tell every pair apart.",
-      sampleIds: [
-        "bottle-hcl",
-        "bottle-naoh",
-        "bottle-washing-soda",
-        "bottle-nacl",
-        "bottle-sugar",
-      ],
+      sampleIds: allBottleIds,
       toolIds: ["litmus", "ph-paper", "conductivity", "acid"],
       goal: {
-        classifyIds: [
-          "bottle-hcl",
-          "bottle-naoh",
-          "bottle-washing-soda",
-          "bottle-nacl",
-          "bottle-sugar",
-        ],
-        categoryIds: ["acid", "base", "carbonate", "neutral-salt", "non-conductor"],
+        kind: "classify",
+        classifyIds: allBottleIds,
+        categoryIds: bottleCategoryIds,
       },
       scaffolding: "hinted",
       predictionRequired: false,
@@ -388,23 +397,12 @@ export const game: ExperimentGame = {
       id: "open-bench",
       title: "The open bench",
       intro: "All five bottles, every tool, no hints. Identify each one.",
-      sampleIds: [
-        "bottle-hcl",
-        "bottle-naoh",
-        "bottle-washing-soda",
-        "bottle-nacl",
-        "bottle-sugar",
-      ],
+      sampleIds: allBottleIds,
       toolIds: ["litmus", "ph-paper", "conductivity", "acid", "zinc"],
       goal: {
-        classifyIds: [
-          "bottle-hcl",
-          "bottle-naoh",
-          "bottle-washing-soda",
-          "bottle-nacl",
-          "bottle-sugar",
-        ],
-        categoryIds: ["acid", "base", "carbonate", "neutral-salt", "non-conductor"],
+        kind: "classify",
+        classifyIds: allBottleIds,
+        categoryIds: bottleCategoryIds,
       },
       scaffolding: "open",
       predictionRequired: false,

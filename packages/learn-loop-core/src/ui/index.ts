@@ -61,6 +61,15 @@ export {
   type ExperimentSession,
 } from "./useExperimentSession";
 export {
+  buildRevealPresentation,
+  type RevealPresentation,
+  type RevealBeat,
+  type RevealSessionState,
+  type ClassifyRevealBeat,
+  type PredictOutcomeRevealBeat,
+  type ReachTargetRevealBeat,
+} from "./revealPresentation";
+export {
   EXPERIMENT_LAB_PALETTES,
   EXPERIMENT_LAB_ACCENTS,
   EXPERIMENT_LAB_INTENSITIES,

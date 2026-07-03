@@ -120,9 +120,15 @@ describe("ExperimentLabViewport", () => {
     await user.click(screen.getByRole("button", { name: "Suspension" }));
     await user.click(screen.getByRole("button", { name: "Submit" }));
 
-    // Correct classification reveals the identity and the concept.
-    expect(screen.getByRole("heading", { name: "Right!" })).toBeInTheDocument();
+    // Correct classification reveals the identity and the concept, under a
+    // headline that credits the learner's reasoning (not a generic "Right!").
+    expect(
+      screen.getByRole("heading", { name: "You cracked it." }),
+    ).toBeInTheDocument();
     expect(screen.getByText("chalk water")).toBeInTheDocument();
+    // The withheld concept name is granted as the reward.
+    const revealRegion = screen.getByLabelText("Reveal");
+    expect(within(revealRegion).getByText("Suspension")).toBeInTheDocument();
   });
 
   it("runs the predict beat on a prediction-required level before the effect plays", async () => {
@@ -358,9 +364,16 @@ describe("ExperimentLabViewport", () => {
     const tools = screen.getByRole("region", { name: "Tools" });
     await user.click(within(tools).getByRole("button", { name: /Add base/ }));
 
-    // Reaching the target auto-wins into the reveal.
+    // Reaching the target auto-wins into the reveal: the completed-transformation
+    // beat still surfaces the target-reached line (now under a crediting headline).
+    const reveal = await screen.findByLabelText("Reveal", undefined, {
+      timeout: 3000,
+    });
+    expect(within(reveal).getByText(/Target reached/)).toBeInTheDocument();
     expect(
-      await screen.findByRole("heading", { name: "Target reached" }, { timeout: 3000 }),
+      screen.getByRole("heading", { name: "You made it happen." }),
     ).toBeInTheDocument();
+    // The target label is still named in the reveal.
+    expect(within(reveal).getByText(/Make it neutral/)).toBeInTheDocument();
   });
 });

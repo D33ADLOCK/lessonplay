@@ -47,9 +47,11 @@ export function Beaker({
             colorChange ? "is-colour" : ""
           } ${precipitate ? "is-milky" : ""}`}
         >
-          {/* drifting motes — the suspended particles light scatters off */}
+          {/* drifting motes — the suspended particles light scatters off. When
+              the beam fires they scintillate, the visible proof the light is
+              bouncing off real particles. */}
           {(cloudy || beam) && (
-            <div className="motes" aria-hidden>
+            <div className={`motes ${beam ? "motes--lit" : ""}`} aria-hidden>
               {MOTES.map((m) => (
                 <span
                   key={m.id}
@@ -64,11 +66,15 @@ export function Beaker({
             </div>
           )}
 
-          {/* the Tyndall beam */}
+          {/* the Tyndall beam — the hero money shot. A volumetric cone fans out
+              from the lamp, a bright core shaft cuts through it, a soft bloom
+              haloes it, and an ignite flash fires the instant the light comes on. */}
           {beam && (
             <div className="beam" aria-hidden>
-              <div className="beam__shaft" />
+              <div className="beam__cone" />
               <div className="beam__glow" />
+              <div className="beam__shaft" />
+              <div className="beam__flash" />
             </div>
           )}
 

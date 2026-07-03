@@ -330,20 +330,38 @@
 }
 
 /* ---- Beaker ---- */
+/* Sized to fill the 9:16 stage: a bigger beaker means no recorded frame reads
+   empty. The glass keeps its ~0.8 width ratio inside the beaker box so the
+   spout and beam overhang still have room. */
 .experiment-lab-app .beaker {
   position: relative;
-  width: 168px;
-  height: 220px;
+  width: 208px;
+  height: 268px;
   display: flex;
   justify-content: center;
 }
+/* Pouring spout at the top-left rim — the silhouette tell of a real lab beaker.
+   Drawn on the beaker box (not the overflow-clipped glass) so the lip overhangs. */
+.experiment-lab-app .beaker::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 16px;
+  width: 20px;
+  height: 13px;
+  border-top: 2px solid rgba(160, 200, 255, 0.55);
+  border-left: 2px solid rgba(160, 200, 255, 0.4);
+  border-radius: 11px 0 0 0;
+  transform: rotate(-34deg);
+  pointer-events: none;
+}
 .experiment-lab-app .beaker__glass {
   position: relative;
-  width: 132px;
+  width: 168px;
   height: 100%;
   border: 2px solid rgba(150, 190, 255, 0.35);
   border-top: none;
-  border-radius: 6px 6px 26px 26px;
+  border-radius: 6px 6px 30px 30px;
   background: linear-gradient(
     180deg,
     rgba(120, 160, 255, 0.05),
@@ -353,6 +371,51 @@
     inset 0 0 26px rgba(120, 170, 255, 0.18),
     0 12px 40px rgba(0, 0, 0, 0.55);
   overflow: hidden;
+}
+/* Glass character: faint diagonal refraction highlight + measuring graduations
+   down the right wall. Both are decorative overlays clipped inside the glass. */
+.experiment-lab-app .beaker__glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      116deg,
+      transparent 0%,
+      transparent 30%,
+      rgba(220, 240, 255, 0.1) 40%,
+      transparent 46%,
+      transparent 100%
+    ),
+    repeating-linear-gradient(
+      180deg,
+      transparent 0 22px,
+      rgba(190, 220, 255, 0.16) 22px 23px
+    );
+  background-position:
+    0 0,
+    right 8px top 24%;
+  background-size:
+    100% 100%,
+    14px 60%;
+  background-repeat: no-repeat, no-repeat;
+}
+/* Rim highlight — a bright ellipse across the mouth so the top edge catches light. */
+.experiment-lab-app .beaker__glass::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 8%;
+  right: 8%;
+  height: 12px;
+  border-radius: 50%;
+  background: radial-gradient(
+    60% 100% at 50% 0%,
+    rgba(200, 226, 255, 0.55),
+    transparent 75%
+  );
+  pointer-events: none;
 }
 .experiment-lab-app .beaker__liquid {
   position: absolute;
@@ -371,17 +434,21 @@
     var(--liquid-cloudy-bot) 100%
   );
 }
+/* Meniscus: a curved liquid surface, not a flat bar. The ellipse border-radius
+   + a bright top edge reads as the concave curve real liquid makes against glass. */
 .experiment-lab-app .beaker__surface {
   position: absolute;
-  top: 0;
+  top: -4px;
   left: 0;
   right: 0;
-  height: 10px;
+  height: 12px;
+  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
   background: radial-gradient(
-    60% 100% at 50% 0%,
-    rgba(var(--beam-warm-rgb), 0.5),
-    transparent 70%
+    70% 120% at 50% 100%,
+    rgba(var(--beam-warm-rgb), 0.55),
+    transparent 72%
   );
+  box-shadow: inset 0 2px 3px rgba(255, 255, 255, 0.35);
 }
 
 /* drifting suspended motes */
@@ -409,6 +476,29 @@
     opacity: 1;
   }
 }
+/* Motes caught in the beam scintillate — brighter, sharper, twinkling. Drift
+   keeps the transform (movement); scintillate drives opacity + brightness so the
+   two animations don't fight over the same property. */
+.experiment-lab-app .motes--lit .mote {
+  background: rgba(232, 250, 255, 0.98);
+  box-shadow:
+    0 0 9px rgba(var(--beam-warm-rgb), 1),
+    0 0 3px rgba(255, 255, 255, 0.95);
+  animation:
+    xl-drift 4.5s ease-in-out infinite,
+    xl-scintillate 1.5s ease-in-out infinite;
+}
+@keyframes xl-scintillate {
+  0%,
+  100% {
+    opacity: 0.3;
+    filter: brightness(0.75);
+  }
+  50% {
+    opacity: 1;
+    filter: brightness(1.9);
+  }
+}
 
 /* ---- THE BEAM (hero) ---- */
 .experiment-lab-app .beam {
@@ -416,43 +506,111 @@
   inset: 0;
   pointer-events: none;
 }
+/* Volumetric cone fanning from the lamp (left): narrow at the source, flaring
+   across the liquid. clip-path gives the true cone silhouette; the gradient +
+   screen blend make it read as light in suspension, not a solid wedge. */
+.experiment-lab-app .beam__cone {
+  position: absolute;
+  top: 21%;
+  left: -6%;
+  width: 118%;
+  height: 46px;
+  transform: rotate(-9deg);
+  transform-origin: 0 50%;
+  clip-path: polygon(0% 40%, 0% 60%, 100% 100%, 100% 0%);
+  background: linear-gradient(
+    90deg,
+    rgba(var(--beam-warm-rgb), 0.55) 0%,
+    rgba(var(--beam-rgb), 0.3) 45%,
+    rgba(var(--beam-rgb), 0.05) 100%
+  );
+  filter: blur(3px);
+  mix-blend-mode: screen;
+  animation:
+    xl-beam-enter 0.6s ease-out both,
+    xl-beam-pulse 1.8s ease-in-out 0.6s infinite;
+}
+/* Bright core shaft — the sharp white line of the beam, with a coloured bloom
+   pushed out through drop-shadow. */
 .experiment-lab-app .beam__shaft {
   position: absolute;
   top: 38%;
   left: -10%;
   width: 120%;
-  height: 26px;
+  height: 15px;
   transform: rotate(-9deg);
   transform-origin: center;
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(var(--beam-rgb), 0.15) 8%,
-    rgba(var(--beam-warm-rgb), 0.95) 50%,
-    rgba(var(--beam-rgb), 0.15) 92%,
+    rgba(var(--beam-warm-rgb), 0.9) 6%,
+    rgba(255, 255, 255, 0.98) 48%,
+    rgba(var(--beam-warm-rgb), 0.85) 62%,
+    rgba(var(--beam-rgb), 0.2) 92%,
     transparent 100%
   );
-  filter: blur(0.4px);
+  filter: blur(0.5px) drop-shadow(0 0 10px rgba(var(--beam-rgb), 0.9));
   animation:
-    xl-beam-enter 0.7s ease-out both,
-    xl-beam-pulse 1.8s ease-in-out 0.7s infinite;
+    xl-beam-enter 0.6s ease-out both,
+    xl-beam-pulse 1.8s ease-in-out 0.6s infinite;
 }
+/* Soft bloom haloing the shaft — the stronger, wider volumetric glow. */
 .experiment-lab-app .beam__glow {
   position: absolute;
-  top: 30%;
+  top: 24%;
   left: -10%;
   width: 120%;
-  height: 60px;
+  height: 76px;
   transform: rotate(-9deg);
   background: radial-gradient(
     50% 60% at 50% 50%,
-    rgba(var(--beam-rgb), 0.55),
-    transparent 70%
+    rgba(var(--beam-rgb), 0.7),
+    transparent 72%
   );
-  filter: blur(6px);
+  filter: blur(8px);
+  mix-blend-mode: screen;
   animation:
-    xl-beam-enter 0.7s ease-out both,
-    xl-beam-pulse 1.8s ease-in-out 0.7s infinite;
+    xl-beam-enter 0.6s ease-out both,
+    xl-beam-pulse 1.8s ease-in-out 0.6s infinite;
+}
+/* Ignite flash — a bright bloom the instant the light fires, then gone. Ends at
+   opacity 0 so the reduced-motion "land on final frame" leaves nothing behind. */
+.experiment-lab-app .beam__flash {
+  position: absolute;
+  top: 37%;
+  left: 0;
+  width: 62%;
+  height: 8px;
+  transform: rotate(-9deg);
+  transform-origin: 0 50%;
+  background: radial-gradient(
+    circle at 0% 50%,
+    rgba(255, 255, 255, 0.95),
+    rgba(var(--beam-warm-rgb), 0.6) 40%,
+    transparent 72%
+  );
+  filter: blur(4px);
+  mix-blend-mode: screen;
+  opacity: 0;
+  animation: xl-beam-ignite 0.75s ease-out both;
+}
+@keyframes xl-beam-ignite {
+  0% {
+    opacity: 0;
+    transform: rotate(-9deg) scaleX(0.1);
+  }
+  14% {
+    opacity: 1;
+    transform: rotate(-9deg) scaleX(0.5);
+  }
+  46% {
+    opacity: 0.55;
+    transform: rotate(-9deg) scaleX(1.7);
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(-9deg) scaleX(2.5);
+  }
 }
 @keyframes xl-beam-enter {
   from {
@@ -484,6 +642,22 @@
     inset 0 0 40px rgba(var(--beam-rgb), 0.35),
     0 0 50px rgba(var(--beam-rgb), var(--halo)),
     0 12px 40px rgba(0, 0, 0, 0.55);
+}
+/* Tool-fire juice: a quick swell the instant a reaction starts, so every action
+   lands with a beat of motion (video lives on transitions). */
+.experiment-lab-app .beaker.is-animating .beaker__glass {
+  animation: xl-beaker-pulse 0.5s ease-out;
+}
+@keyframes xl-beaker-pulse {
+  0% {
+    transform: scale(1);
+  }
+  32% {
+    transform: scale(1.028);
+  }
+  100% {
+    transform: scale(1);
+  }
 }
 
 /* sediment settled at the bottom */
@@ -1353,7 +1527,8 @@
     transform: none;
   }
   /* Decorative one-shot flourishes are removed outright. */
-  .experiment-lab-app .complete__sweep {
+  .experiment-lab-app .complete__sweep,
+  .experiment-lab-app .beam__flash {
     animation: none;
     display: none;
   }

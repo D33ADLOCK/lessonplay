@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import {
   isClassifyGoal,
   type ExperimentGame,
@@ -11,6 +11,12 @@ import {
   type ExperimentLabThemeInput,
 } from "./experimentLabTheme";
 import { useExperimentSession } from "./useExperimentSession";
+import {
+  buildRevealPresentation,
+  type ClassifyRevealBeat,
+  type PredictOutcomeRevealBeat,
+  type ReachTargetRevealBeat,
+} from "./revealPresentation";
 
 export interface ExperimentLabViewportProps {
   /** The complete, validated discovery game to play. */
@@ -109,6 +115,29 @@ export function ExperimentLabViewport({
     () => new Map(game.categories.map((c) => [c.id, c])),
     [game.categories],
   );
+
+  // The staged "aha moment" payoff, derived by the pure, tested reveal model. The
+  // viewport is a shallow shell over it: it only stages (CSS per-beat delay) and
+  // styles the beats, never re-deriving the goal-kind branching here.
+  const reveal = useMemo(
+    () =>
+      buildRevealPresentation(goal, game.categories, {
+        sampleById: session.sampleById,
+        predictionScore: session.predictionScore,
+        targetLabel: session.targetLabel,
+        isLastLevel: state.levelIndex >= game.levels.length - 1,
+      }),
+    [
+      goal,
+      game.categories,
+      game.levels.length,
+      session.sampleById,
+      session.predictionScore,
+      session.targetLabel,
+      state.levelIndex,
+    ],
+  );
+  const nextLabel = reveal.isLastLevel ? "Finish" : "Next case";
 
   const toolShort = (toolId: string): string => {
     const tool = game.definition.tools.find((t) => t.id === toolId);
@@ -384,81 +413,32 @@ export function ExperimentLabViewport({
         </Overlay>
       )}
 
-      {state.phase === "revealed" && isClassifyGoal(goal) && (
+      {state.phase === "revealed" && (
         <Overlay wide>
-          <h2 className="card__title">Right!</h2>
+          {/* The staged discovery payoff. The headline credits the learner's
+              reasoning; each beat enters in sequence (CSS per-index delay); the
+              withheld concept lands last, emphasized, as the trophy. */}
+          <h2 className="card__title reveal__headline">{reveal.headline}</h2>
           {level.outro && <p className="card__body">{level.outro}</p>}
-          <div className="reveal">
-            {goal.classifyIds.map((id) => {
-              const s = session.sampleById.get(id);
-              if (!s) return null;
-              const cat = categoryById.get(s.categoryId);
-              return (
-                <div key={id} className="reveal__row">
-                  <div className="reveal__head">
-                    <strong>{s.label}</strong>
-                    <span className="reveal__real">{s.revealLabel}</span>
-                  </div>
-                  <div className="reveal__cat">{cat?.label}</div>
-                  {cat?.definition && (
-                    <p className="reveal__def">{cat.definition}</p>
-                  )}
-                </div>
-              );
-            })}
+          <div className="reveal" aria-label="Reveal">
+            {reveal.beats.map((beat, index) => (
+              <RevealBeatRow key={beatKey(beat, index)} beat={beat} index={index} />
+            ))}
           </div>
           <button
             className="btn btn--primary btn--block"
             onClick={session.nextLevel}
           >
-            {state.levelIndex >= game.levels.length - 1 ? "Finish" : "Next case"}
+            {nextLabel}
           </button>
         </Overlay>
       )}
-
-      {state.phase === "revealed" && session.goalKind === "predict-outcome" && (
-        <Overlay wide>
-          <h2 className="card__title">
-            {session.predictionScore.correct === session.predictionScore.total
-              ? "Perfect read!"
-              : "Predictions in"}
-          </h2>
-          <p className="card__body">
-            You called <strong>{session.predictionScore.correct}</strong> of{" "}
-            {session.predictionScore.total} right.
-          </p>
-          {level.outro && <p className="card__body">{level.outro}</p>}
-          <button
-            className="btn btn--primary btn--block"
-            onClick={session.nextLevel}
-          >
-            {state.levelIndex >= game.levels.length - 1 ? "Finish" : "Next case"}
-          </button>
-        </Overlay>
-      )}
-
-      {state.phase === "revealed" &&
-        session.goalKind === "reach-target-state" && (
-          <Overlay wide>
-            <h2 className="card__title">Target reached</h2>
-            {session.targetLabel && (
-              <p className="card__hint">{session.targetLabel} ✓</p>
-            )}
-            {level.outro && <p className="card__body">{level.outro}</p>}
-            <button
-              className="btn btn--primary btn--block"
-              onClick={session.nextLevel}
-            >
-              {state.levelIndex >= game.levels.length - 1
-                ? "Finish"
-                : "Next case"}
-            </button>
-          </Overlay>
-        )}
 
       {state.phase === "complete" && (
         <Overlay>
           <div className="complete">
+            {/* On-brand beam-sweep finale (dark-glow, never confetti). */}
+            <div className="complete__sweep" aria-hidden />
             <div className="complete__beam" aria-hidden>
               🔦
             </div>
@@ -475,6 +455,81 @@ export function ExperimentLabViewport({
       )}
     </div>
   );
+}
+
+/** A stable render key for a beat (the sample id for classify, kind otherwise). */
+function beatKey(
+  beat: ClassifyRevealBeat | PredictOutcomeRevealBeat | ReachTargetRevealBeat,
+  index: number,
+): string {
+  return beat.kind === "classify" ? beat.id : `${beat.kind}-${index}`;
+}
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled reveal beat: ${JSON.stringify(value)}`);
+}
+
+/**
+ * One staged reveal beat. `--beat-index` (set inline) drives the CSS entrance
+ * delay so staging is pure presentation with no timers or extra React state. The
+ * markup per kind preserves the on-screen strings behavior relies on: the concept
+ * label, the reveal label, the score line, the target-reached line.
+ */
+function RevealBeatRow({
+  beat,
+  index,
+}: {
+  readonly beat:
+    | ClassifyRevealBeat
+    | PredictOutcomeRevealBeat
+    | ReachTargetRevealBeat;
+  readonly index: number;
+}) {
+  const style = { ["--beat-index" as string]: index } as CSSProperties;
+
+  if (beat.kind === "classify") {
+    return (
+      <div className="reveal__row" style={style}>
+        <div className="reveal__head">
+          <strong>{beat.sampleLabel}</strong>
+          {beat.revealLabel && (
+            <span className="reveal__real">{beat.revealLabel}</span>
+          )}
+        </div>
+        {/* The withheld concept, granted last, emphasized as the trophy. */}
+        <div className="reveal__cat">{beat.categoryLabel}</div>
+        {beat.definition && <p className="reveal__def">{beat.definition}</p>}
+      </div>
+    );
+  }
+
+  if (beat.kind === "predict-outcome") {
+    return (
+      <div
+        className={`reveal__row reveal__row--score ${
+          beat.perfect ? "is-perfect" : ""
+        }`}
+        style={style}
+      >
+        <div className="reveal__score">
+          You called <strong>{beat.correct}</strong> of {beat.total} right.
+        </div>
+        {beat.perfect && <div className="reveal__cat">A perfect read.</div>}
+      </div>
+    );
+  }
+
+  if (beat.kind === "reach-target-state") {
+    return (
+      <div className="reveal__row reveal__row--target" style={style}>
+        <div className="reveal__cat">
+          Target reached{beat.targetLabel ? `: ${beat.targetLabel}` : ""} ✓
+        </div>
+      </div>
+    );
+  }
+
+  return assertNever(beat);
 }
 
 function Overlay({

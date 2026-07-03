@@ -888,6 +888,12 @@
 }
 
 /* ---- Reveal ---- */
+/* The staged "aha moment": the headline drops in, then each beat enters in
+   sequence via a per-index CSS delay (`--beat-index`, set inline per row), and the
+   withheld concept name lands with an emphasis pulse. Motion is pure CSS — no
+   timers, no React state — and the whole cadence stays snappy (~90ms stagger) so it
+   never drags on replay. Reduced-motion collapses all of it to an instant reveal
+   (see the guard at the end of this block). */
 .experiment-lab-app .reveal {
   display: flex;
   flex-direction: column;
@@ -895,11 +901,17 @@
   margin-bottom: 16px;
   text-align: left;
 }
+.experiment-lab-app .reveal__headline {
+  animation: xl-reveal-headline 0.5s ease both;
+}
 .experiment-lab-app .reveal__row {
   border: 1px solid var(--panel-line);
   border-radius: 12px;
   padding: 10px 12px;
   background: rgba(20, 28, 50, 0.5);
+  /* Each beat waits its turn: headline (~0.15s) + index * stagger. */
+  animation: xl-reveal-beat 0.45s ease both;
+  animation-delay: calc(0.15s + var(--beat-index, 0) * 0.09s);
 }
 .experiment-lab-app .reveal__head {
   display: flex;
@@ -916,6 +928,11 @@
   color: var(--beam-warm);
   font-weight: 700;
   font-size: 13px;
+  text-shadow: 0 0 12px rgba(var(--beam-rgb), 0.4);
+  /* The withheld concept lands last, with an earned pulse. It starts one full
+     beat after its row so it reads as "…and it was a Suspension". */
+  animation: xl-concept-pulse 0.6s ease both;
+  animation-delay: calc(0.4s + var(--beat-index, 0) * 0.09s);
 }
 .experiment-lab-app .reveal__def {
   margin: 4px 0 0;
@@ -923,10 +940,101 @@
   color: var(--ink-dim);
   line-height: 1.4;
 }
+.experiment-lab-app .reveal__score {
+  font-size: 15px;
+  color: var(--ink);
+}
+.experiment-lab-app .reveal__row--score.is-perfect {
+  border-color: var(--beam);
+  box-shadow: 0 0 16px rgba(var(--beam-rgb), 0.25);
+}
+@keyframes xl-reveal-headline {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes xl-reveal-beat {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes xl-concept-pulse {
+  0% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.08);
+    text-shadow: 0 0 22px rgba(var(--beam-rgb), 0.75);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
 
 /* ---- Complete ---- */
+.experiment-lab-app .complete {
+  position: relative;
+  overflow: hidden;
+}
+/* On-brand beam-sweep finale: a single diagonal glow crosses the card once, in the
+   accent colour, then rests. No confetti, no new visual vocabulary. */
+.experiment-lab-app .complete__sweep {
+  position: absolute;
+  inset: -40% -60%;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 35%,
+    rgba(var(--beam-rgb), 0.28) 50%,
+    transparent 65%
+  );
+  transform: translateX(-120%);
+  animation: xl-beam-sweep 1.15s ease-out 0.15s both;
+}
 .experiment-lab-app .complete__beam {
+  position: relative;
   font-size: 44px;
   filter: drop-shadow(0 0 18px rgba(var(--beam-rgb), 0.8));
   margin-bottom: 6px;
+  animation: xl-concept-pulse 0.7s ease 0.5s both;
+}
+@keyframes xl-beam-sweep {
+  from {
+    transform: translateX(-120%);
+  }
+  to {
+    transform: translateX(120%);
+  }
+}
+
+/* ---- Reduced motion ---- */
+/* The viewport's first reduced-motion guard, scoped to the reveal/finale motion
+   added here: staging collapses to an instant, non-animated reveal. */
+@media (prefers-reduced-motion: reduce) {
+  .experiment-lab-app .reveal__headline,
+  .experiment-lab-app .reveal__row,
+  .experiment-lab-app .reveal__cat,
+  .experiment-lab-app .complete__beam {
+    animation: none;
+    animation-delay: 0s;
+    opacity: 1;
+    transform: none;
+  }
+  .experiment-lab-app .complete__sweep {
+    animation: none;
+    display: none;
+  }
 }

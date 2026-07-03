@@ -48,6 +48,7 @@ const PREDICT_LABEL: Record<ExperimentVisual, string> = {
   temperature: "It heats up or cools",
   "ph-scale": "The pH strip changes colour",
   odour: "A smell is released",
+  measure: "The reading changes",
   none: "Nothing changes",
 };
 

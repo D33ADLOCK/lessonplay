@@ -20,6 +20,7 @@ export const VISUAL_CELL: Record<ExperimentVisual, { label: string; cls: string 
   temperature: { label: "temp", cls: "gcell--temperature" },
   "ph-scale": { label: "pH", cls: "gcell--ph" },
   odour: { label: "smell", cls: "gcell--odour" },
+  measure: { label: "reading", cls: "gcell--measure" },
   none: { label: "clear", cls: "gcell--none" },
 };
 

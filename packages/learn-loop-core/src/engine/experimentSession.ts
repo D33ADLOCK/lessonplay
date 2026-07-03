@@ -10,7 +10,11 @@ import {
   type ExperimentSampleState,
   type ExperimentVisual,
 } from "../model/experimentLab";
-import { matchesWhen, runExperimentStep } from "./experimentRules";
+import {
+  matchesNumericWhen,
+  matchesWhen,
+  runExperimentStep,
+} from "./experimentRules";
 
 /**
  * The runtime state machine for an ExperimentLab playthrough.
@@ -36,6 +40,8 @@ export type ExperimentPhase =
 export interface ExperimentNotebookEntry {
   readonly sampleId: string;
   readonly toolId: string;
+  /** For a binary probe, the second operand (sample or reagent id) combined with. */
+  readonly operandId?: string;
   readonly observationId: string;
   readonly observation: string;
   readonly visual: ExperimentVisual;
@@ -49,6 +55,8 @@ export interface ExperimentNotebookEntry {
 export interface ExperimentObservationResult {
   readonly sampleId: string;
   readonly toolId: string;
+  /** The second operand combined with, for a binary probe. */
+  readonly operandId?: string;
   readonly effect: ExperimentEffect;
   /** The learner's predicted visual, when the level required a prediction. */
   readonly predictedVisual: ExperimentVisual | null;
@@ -69,6 +77,8 @@ export interface ExperimentSessionState {
   readonly phase: ExperimentPhase;
   readonly selectedSampleId: string | null;
   readonly selectedToolId: string | null;
+  /** The chosen second operand for a binary tool (sample or reagent id), else null. */
+  readonly selectedOperandId: string | null;
   /** Evolving state per sample (carries `setState` from earlier causes). */
   readonly sampleStates: Readonly<Record<string, ExperimentSampleState>>;
   readonly notebook: readonly ExperimentNotebookEntry[];
@@ -89,7 +99,12 @@ export interface ExperimentSessionState {
 export type ExperimentSessionEvent =
   | { readonly type: "start-level" }
   | { readonly type: "select-sample"; readonly sampleId: string }
-  | { readonly type: "select-tool"; readonly toolId: string }
+  | {
+      readonly type: "select-tool";
+      readonly toolId: string;
+      /** The second operand to combine with, when the tool is binary. */
+      readonly operandId?: string;
+    }
   | { readonly type: "predict"; readonly visual: ExperimentVisual }
   | { readonly type: "dismiss-observation" }
   | { readonly type: "open-classify" }
@@ -138,6 +153,7 @@ function enterLevel(
     phase: "intro",
     selectedSampleId: level.sampleIds[0] ?? null,
     selectedToolId: null,
+    selectedOperandId: null,
     sampleStates: initialSampleStates(game, level),
     notebook: [],
     lastObservation: null,
@@ -169,23 +185,38 @@ export function canClassify(state: ExperimentSessionState): boolean {
   return level.goal.classifyIds.every((id) => probed.has(id));
 }
 
+/** The current state of an operand id — an evolving bench sample or a fresh reagent. */
+function operandStateFor(
+  state: ExperimentSessionState,
+  operandId: string,
+): ExperimentSampleState | undefined {
+  const asSample = state.sampleStates[operandId];
+  if (asSample) return asSample;
+  return state.game.definition.reagents?.find((r) => r.id === operandId)
+    ?.properties;
+}
+
 function applyTool(
   state: ExperimentSessionState,
   sampleId: string,
   toolId: string,
+  operandId: string | null,
   predictedVisual: ExperimentVisual | null,
 ): ExperimentSessionState {
   const ruleSet = state.game.definition.ruleSet;
   const sampleState = state.sampleStates[sampleId];
   if (!sampleState) return state;
 
-  const result = runExperimentStep(sampleState, toolId, ruleSet);
+  const operandState =
+    operandId !== null ? operandStateFor(state, operandId) : undefined;
+  const result = runExperimentStep(sampleState, toolId, ruleSet, operandState);
   const predictionCorrect =
     predictedVisual === null ? null : predictedVisual === result.effect.visual;
 
   const entry: ExperimentNotebookEntry = {
     sampleId,
     toolId,
+    operandId: operandId ?? undefined,
     observationId: result.effect.observationId,
     observation: result.effect.observation,
     visual: result.effect.visual,
@@ -193,15 +224,31 @@ function applyTool(
     readout: result.effect.readout,
   };
 
+  // Persist the primary sample's next state, plus the operand's if it is a bench
+  // sample the effect mutated (fresh reagents are not persisted).
+  const nextSampleStates: Record<string, ExperimentSampleState> = {
+    ...state.sampleStates,
+    [sampleId]: result.nextState,
+  };
+  if (
+    operandId !== null &&
+    result.nextOperandState !== undefined &&
+    state.sampleStates[operandId] !== undefined
+  ) {
+    nextSampleStates[operandId] = result.nextOperandState;
+  }
+
   return {
     ...state,
     phase: "observing",
     selectedToolId: toolId,
-    sampleStates: { ...state.sampleStates, [sampleId]: result.nextState },
+    selectedOperandId: operandId,
+    sampleStates: nextSampleStates,
     notebook: addNotebookEntry(state.notebook, entry),
     lastObservation: {
       sampleId,
       toolId,
+      operandId: operandId ?? undefined,
       effect: result.effect,
       predictedVisual,
       predictionCorrect,
@@ -237,6 +284,7 @@ export function reduceExperimentSession(
           promptIndex: 0,
           selectedSampleId: first.sampleId,
           selectedToolId: first.toolId,
+          selectedOperandId: first.operandId ?? null,
         };
       }
       return { ...state, phase: "exploring" };
@@ -251,10 +299,22 @@ export function reduceExperimentSession(
       if (state.phase !== "exploring") return state;
       if (!level.toolIds.includes(event.toolId)) return state;
       if (!state.selectedSampleId) return state;
+      const operandId = event.operandId ?? null;
       if (level.predictionRequired) {
-        return { ...state, phase: "predicting", selectedToolId: event.toolId };
+        return {
+          ...state,
+          phase: "predicting",
+          selectedToolId: event.toolId,
+          selectedOperandId: operandId,
+        };
       }
-      return applyTool(state, state.selectedSampleId, event.toolId, null);
+      return applyTool(
+        state,
+        state.selectedSampleId,
+        event.toolId,
+        operandId,
+        null,
+      );
     }
 
     case "predict": {
@@ -264,6 +324,7 @@ export function reduceExperimentSession(
         state,
         state.selectedSampleId,
         state.selectedToolId,
+        state.selectedOperandId,
         event.visual,
       );
     }
@@ -281,6 +342,7 @@ export function reduceExperimentSession(
             promptIndex: nextIndex,
             selectedSampleId: next.sampleId,
             selectedToolId: next.toolId,
+            selectedOperandId: next.operandId ?? null,
             lastObservation: null,
           };
         }
@@ -288,17 +350,24 @@ export function reduceExperimentSession(
           ...state,
           phase: "revealed",
           selectedToolId: null,
+          selectedOperandId: null,
           lastObservation: null,
         };
       }
-      // reach-target-state: win the moment the sample satisfies the target.
+      // reach-target-state: win the moment the sample satisfies the target
+      // (both the string target and any numeric condition).
       if (isReachTargetStateGoal(level.goal)) {
         const sampleState = state.sampleStates[level.goal.sampleId];
-        if (sampleState && matchesWhen(sampleState, level.goal.target)) {
+        if (
+          sampleState &&
+          matchesWhen(sampleState, level.goal.target) &&
+          matchesNumericWhen(sampleState, level.goal.numericTarget)
+        ) {
           return {
             ...state,
             phase: "revealed",
             selectedToolId: null,
+            selectedOperandId: null,
             lastObservation: null,
           };
         }
@@ -307,6 +376,7 @@ export function reduceExperimentSession(
         ...state,
         phase: "exploring",
         selectedToolId: null,
+        selectedOperandId: null,
         lastObservation: null,
       };
     }
@@ -378,6 +448,7 @@ function addNotebookEntry(
     (entry) =>
       entry.sampleId === next.sampleId &&
       entry.toolId === next.toolId &&
+      entry.operandId === next.operandId &&
       entry.observationId === next.observationId,
   );
   return alreadyRecorded ? entries : [...entries, next];

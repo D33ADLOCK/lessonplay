@@ -10,7 +10,8 @@
     "games/mixture-agent-preview",
     "games/pink-point-lab",
     "games/acids-bases-salts-mystery-bottles",
-    "games/invisible-particle-detective"
+    "games/invisible-particle-detective",
+    "games/metal-displacement-detective"
   ],
   "dependencies": {
     "gray-matter": "^4.0.3"

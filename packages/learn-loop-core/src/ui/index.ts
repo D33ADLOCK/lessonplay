@@ -56,6 +56,21 @@ export {
   type ExperimentLabViewportProps,
 } from "./ExperimentLabViewport";
 export {
+  Icon,
+  getIconGlyph,
+  ICON_REGISTRY,
+  FALLBACK_ICON_ID,
+  type IconProps,
+  type IconGlyph,
+} from "./icons";
+export {
+  evidenceCellDisplay,
+  VISUAL_CELL,
+  EMPTY_CELL,
+  type EvidenceCellDisplay,
+  type EvidenceReadingLike,
+} from "./evidenceCell";
+export {
   useExperimentSession,
   EXPERIMENT_OBSERVE_MS,
   type ExperimentSession,

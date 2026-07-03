@@ -17,6 +17,8 @@ import {
   type PredictOutcomeRevealBeat,
   type ReachTargetRevealBeat,
 } from "./revealPresentation";
+import { Icon } from "./icons";
+import { evidenceCellDisplay } from "./evidenceCell";
 
 export interface ExperimentLabViewportProps {
   /** The complete, validated discovery game to play. */
@@ -32,39 +34,6 @@ export interface ExperimentLabViewportProps {
    */
   readonly theme?: ExperimentLabThemeInput;
 }
-
-/** A small default icon per common tool id; unknown tools get a generic one. */
-const TOOL_ICON: Record<string, string> = {
-  light: "🔦",
-  settle: "⏳",
-  filter: "🧪",
-  heat: "🔥",
-  stir: "🥄",
-  acid: "💧",
-  base: "🧴",
-  litmus: "🟪",
-  water: "💧",
-  magnet: "🧲",
-  limewater: "🥛",
-  flame: "🔥",
-  evaporate: "♨️",
-};
-
-/** How a recorded reading reads in a notebook cell, keyed by the stable visual. */
-const VISUAL_CELL: Record<ExperimentVisual, { label: string; cls: string }> = {
-  beam: { label: "beam", cls: "gcell--beam" },
-  settle: { label: "sinks", cls: "gcell--settle" },
-  residue: { label: "residue", cls: "gcell--residue" },
-  fizz: { label: "fizz", cls: "gcell--fizz" },
-  "color-change": { label: "colour", cls: "gcell--colour" },
-  gas: { label: "gas", cls: "gcell--gas" },
-  precipitate: { label: "milky", cls: "gcell--ppt" },
-  conductivity: { label: "bulb", cls: "gcell--conductivity" },
-  temperature: { label: "temp", cls: "gcell--temperature" },
-  "ph-scale": { label: "pH", cls: "gcell--ph" },
-  odour: { label: "smell", cls: "gcell--odour" },
-  none: { label: "clear", cls: "gcell--none" },
-};
 
 /** How each possible effect reads as a "what will happen?" prediction choice. */
 const PREDICT_LABEL: Record<ExperimentVisual, string> = {
@@ -160,7 +129,10 @@ export function ExperimentLabViewport({
       <main className="stage">
         <div className="stage__label">{session.selectedSample?.label ?? "—"}</div>
         {session.goalKind === "reach-target-state" && session.targetLabel && (
-          <div className="stage__objective">🎯 {session.targetLabel}</div>
+          <div className="stage__objective">
+            <Icon id="objective" className="stage__objective-icon" decorative />
+            {session.targetLabel}
+          </div>
         )}
         {session.goalKind === "predict-outcome" &&
           session.promptProgress.total > 0 && (
@@ -184,9 +156,18 @@ export function ExperimentLabViewport({
         </p>
         {session.predictionOutcome && (
           <p className={`predict-verdict is-${session.predictionOutcome}`}>
+            <Icon
+              id={
+                session.predictionOutcome === "correct"
+                  ? "verdict-correct"
+                  : "verdict-wrong"
+              }
+              className="predict-verdict__icon"
+              decorative
+            />
             {session.predictionOutcome === "correct"
-              ? "✓ You called it."
-              : "✗ Not what you predicted — now you know."}
+              ? "You called it."
+              : "Not what you predicted — now you know."}
           </p>
         )}
       </main>
@@ -205,9 +186,7 @@ export function ExperimentLabViewport({
               disabled={!session.interactive || !state.selectedSampleId}
               onClick={() => session.selectTool(id)}
             >
-              <span className="tool__icon" aria-hidden>
-                {TOOL_ICON[id] ?? "🔬"}
-              </span>
+              <Icon id={id} className="tool__icon" decorative />
               <span className="tool__label">{t.label}</span>
             </button>
           );
@@ -243,20 +222,13 @@ export function ExperimentLabViewport({
             >
               <span className="grid__name">{s.label}</span>
               {level.toolIds.map((tid) => {
-                const r = session.readingFor(sid, tid);
-                const cell = r ? VISUAL_CELL[r.visual] : null;
-                // Prefer the structured reading (the actual clue: "red", "pH 2",
-                // "on", "H₂") over the generic visual label when the effect
-                // carries one, so the notebook shows real evidence.
-                const cellText = r
-                  ? (r.readout?.value ?? r.gasLabel ?? cell?.label ?? "·")
-                  : "·";
+                // One pure, tested derivation: structured readout value → gas
+                // token → per-visual word → empty marker. Text is always present
+                // so colour is never the only signal.
+                const cell = evidenceCellDisplay(session.readingFor(sid, tid));
                 return (
-                  <span
-                    key={tid}
-                    className={`gcell ${cell ? cell.cls : "gcell--empty"}`}
-                  >
-                    {cellText}
+                  <span key={tid} className={`gcell ${cell.cls}`}>
+                    {cell.value}
                   </span>
                 );
               })}
@@ -307,7 +279,8 @@ export function ExperimentLabViewport({
           <div className="hints">
             {level.hints.slice(0, state.hintsRevealed).map((h) => (
               <p key={h.id} className="hints__line">
-                💡 {h.text}
+                <Icon id="hint" className="hints__icon" decorative />
+                <span>{h.text}</span>
               </p>
             ))}
           </div>
@@ -439,7 +412,7 @@ export function ExperimentLabViewport({
             {/* On-brand beam-sweep finale (dark-glow, never confetti). */}
             <div className="complete__sweep" aria-hidden />
             <div className="complete__beam" aria-hidden>
-              🔦
+              <Icon id="complete" className="complete__beam-icon" decorative />
             </div>
             <h1 className="card__title">Case closed</h1>
             <p className="card__body">{completionMessage}</p>
@@ -517,7 +490,10 @@ function RevealBeatRow({
   return (
     <div className="reveal__row reveal__row--target" style={style}>
       <div className="reveal__cat">
-        Target reached{beat.targetLabel ? `: ${beat.targetLabel}` : ""} ✓
+        <span>
+          Target reached{beat.targetLabel ? `: ${beat.targetLabel}` : ""}
+        </span>
+        <Icon id="verdict-correct" className="reveal__cat-icon" decorative />
       </div>
     </div>
   );

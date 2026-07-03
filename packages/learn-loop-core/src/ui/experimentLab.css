@@ -8,6 +8,47 @@
    (see experimentLabTheme.ts) only flip those variables — the layout is fixed.
    The default values below reproduce the hand-built reference exactly. */
 
+/* ---- Self-hosted type (no runtime CDN) ----
+   Space Grotesk = the display voice (titles, concept names). JetBrains Mono =
+   the data voice (readings figures). Both SIL OFL 1.1 — the woff2 + license text
+   live in ./fonts and are bundled by Vite via these relative url()s.
+   `font-display: swap` avoids an invisible-text flash while a face loads. */
+@font-face {
+  font-family: "Space Grotesk XL";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/space-grotesk-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Space Grotesk XL";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./fonts/space-grotesk-latin-600-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Space Grotesk XL";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/space-grotesk-latin-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono XL";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./fonts/jetbrains-mono-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono XL";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/jetbrains-mono-latin-700-normal.woff2") format("woff2");
+}
+
 .experiment-lab-app {
   /* palette (background + panel + ink + liquid) — overridden by xl-palette-* */
   --bg-0: #05070f;
@@ -38,6 +79,56 @@
 
   --radius: 18px;
 
+  /* ---- Typography tokens (self-hosted display + mono pairing) ---- */
+  --font-display: "Space Grotesk XL", "Space Grotesk", "Segoe UI", system-ui,
+    -apple-system, sans-serif;
+  --font-body: "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono XL", "JetBrains Mono", ui-monospace,
+    "SF Mono", "Cascadia Code", Menlo, monospace;
+  /* Type scale (minor-third-ish, tuned to the 9:16 frame) */
+  --fs-2xs: 10px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 14px;
+  --fs-xl: 15px;
+  --fs-2xl: 18px;
+  --fs-3xl: 22px;
+  --fs-4xl: 28px;
+  /* Weight hierarchy */
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+
+  /* ---- Spacing rhythm (4px base) ---- */
+  --sp-1: 4px;
+  --sp-2: 6px;
+  --sp-3: 8px;
+  --sp-4: 10px;
+  --sp-5: 12px;
+  --sp-6: 14px;
+  --sp-7: 16px;
+  --sp-8: 20px;
+
+  /* ---- Icon sizing ---- */
+  --xl-icon-size: 18px;
+  --xl-icon-size-tool: 24px;
+  --xl-icon-size-lg: 40px;
+
+  /* ---- Touch / hit target ---- */
+  --tap-min: 44px;
+
+  /* ---- Motion tokens (one rhythm across the whole viewport) ---- */
+  --motion-fast: 0.12s;
+  --motion-base: 0.22s;
+  --motion-slow: 0.45s;
+  --motion-enter: 0.25s;
+  --motion-exit: 0.16s; /* exits ~65% of enter */
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.5, 0, 0.2, 1);
+  --press-scale: 0.96;
+
   position: relative;
   width: 100%;
   max-width: min(100vw, calc(100vh * 9 / 16));
@@ -49,7 +140,7 @@
   padding: 14px 14px 16px;
   box-sizing: border-box;
   color: var(--ink);
-  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: var(--font-body);
   background:
     radial-gradient(120% 60% at 50% -10%, var(--frame-top) 0%, transparent 60%),
     radial-gradient(90% 70% at 50% 120%, var(--frame-bot) 0%, transparent 55%),
@@ -62,6 +153,27 @@
 .experiment-lab-app *::after {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* ---- Icon primitive ---- */
+/* One family: token-driven size, inherits colour (currentColor), baseline-aligned
+   next to text. Tools/large marks override the size var locally. */
+.experiment-lab-app .xl-icon {
+  width: var(--xl-icon-size);
+  height: var(--xl-icon-size);
+  flex: 0 0 auto;
+  display: inline-block;
+  vertical-align: -0.15em;
+  color: inherit;
+}
+
+/* ---- Focus visibility (keyboard) ---- */
+/* A single consistent focus ring on every interactive element; pointer taps stay
+   ring-free via :focus-visible. */
+.experiment-lab-app button:focus-visible,
+.experiment-lab-app [tabindex]:focus-visible {
+  outline: 2px solid var(--beam-warm);
+  outline-offset: 2px;
 }
 
 /* ---- Palette skins ---- */
@@ -129,14 +241,18 @@
   justify-content: space-between;
 }
 .experiment-lab-app .topbar__title {
-  font-weight: 700;
-  font-size: 15px;
+  font-family: var(--font-display);
+  font-weight: var(--fw-bold);
+  font-size: var(--fs-xl);
   letter-spacing: 0.2px;
   color: var(--beam-warm);
   text-shadow: 0 0 12px rgba(var(--beam-rgb), 0.35);
 }
 .experiment-lab-app .topbar__level {
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.4px;
   color: var(--ink-dim);
 }
 
@@ -158,15 +274,22 @@
 }
 /* Objective banner for goal-driven levels (reach a target / prediction count). */
 .experiment-lab-app .stage__objective {
-  margin-top: 4px;
-  padding: 4px 12px;
+  margin-top: var(--sp-1);
+  padding: var(--sp-1) var(--sp-5);
   border-radius: 999px;
   border: 1px solid var(--panel-line);
   background: rgba(120, 170, 255, 0.1);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
   letter-spacing: 0.3px;
   color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.experiment-lab-app .stage__objective-icon {
+  --xl-icon-size: 15px;
+  color: var(--beam-warm);
 }
 
 /* ---- Beaker ---- */
@@ -506,12 +629,21 @@
   border: 1px solid var(--panel-line);
   background: var(--panel);
   color: var(--ink);
-  font-size: 13px;
-  padding: 8px 12px;
+  font-size: var(--fs-md);
+  min-height: var(--tap-min);
+  padding: var(--sp-3) var(--sp-5);
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-1);
+  cursor: pointer;
+  transition:
+    transform var(--motion-fast) var(--ease-out),
+    border-color var(--motion-base) var(--ease-out),
+    box-shadow var(--motion-base) var(--ease-out);
+}
+.experiment-lab-app .chip:active:not(:disabled) {
+  transform: scale(var(--press-scale));
 }
 .experiment-lab-app .chip.is-active {
   border-color: var(--beam);
@@ -538,27 +670,41 @@
   appearance: none;
   flex: 1 1 0;
   max-width: 110px;
+  min-height: var(--tap-min);
   border: 1px solid var(--panel-line);
   background: var(--panel);
   color: var(--ink);
   border-radius: 14px;
-  padding: 10px 6px;
+  padding: var(--sp-4) var(--sp-2);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-1);
+  cursor: pointer;
+  transition:
+    transform var(--motion-fast) var(--ease-out),
+    border-color var(--motion-base) var(--ease-out),
+    box-shadow var(--motion-base) var(--ease-out),
+    background var(--motion-base) var(--ease-out);
+}
+.experiment-lab-app .tool:hover:not(:disabled) {
+  border-color: var(--beam);
+  box-shadow: 0 0 12px rgba(var(--beam-rgb), 0.2);
 }
 .experiment-lab-app .tool:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: scale(var(--press-scale));
 }
 .experiment-lab-app .tool:disabled {
   opacity: 0.4;
+  cursor: default;
 }
 .experiment-lab-app .tool__icon {
-  font-size: 22px;
+  --xl-icon-size: var(--xl-icon-size-tool);
+  color: var(--beam-warm);
 }
 .experiment-lab-app .tool__label {
-  font-size: 12px;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
 }
 
 /* ---- Reading caption (the live sensory line under the beaker) ---- */
@@ -567,8 +713,8 @@
   min-height: 2.4em;
   max-width: 280px;
   text-align: center;
-  font-size: 13px;
-  line-height: 1.35;
+  font-size: var(--fs-md);
+  line-height: 1.4;
   color: var(--ink-dim);
 }
 .experiment-lab-app .reading.is-live {
@@ -591,17 +737,34 @@
   display: grid;
   grid-template-columns: 1.4fr repeat(var(--cols, 3), 1fr);
   align-items: center;
-  gap: 4px;
+  gap: var(--sp-1);
   width: 100%;
+  min-height: var(--tap-min);
   border: 1px solid transparent;
   border-radius: 9px;
   background: transparent;
   color: var(--ink);
-  padding: 5px 6px;
+  padding: var(--sp-1) var(--sp-2);
   text-align: left;
+  transition:
+    transform var(--motion-fast) var(--ease-out),
+    border-color var(--motion-base) var(--ease-out),
+    background var(--motion-base) var(--ease-out);
+}
+.experiment-lab-app button.grid__row {
+  cursor: pointer;
+}
+.experiment-lab-app button.grid__row:hover:not(:disabled):not(.is-active) {
+  border-color: var(--panel-line);
+  background: rgba(var(--beam-rgb), 0.04);
+}
+.experiment-lab-app button.grid__row:active:not(:disabled) {
+  transform: scale(0.99);
 }
 .experiment-lab-app .grid__row--head {
-  font-size: 10px;
+  min-height: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
   letter-spacing: 0.5px;
   text-transform: uppercase;
   color: var(--ink-dim);
@@ -614,16 +777,22 @@
   opacity: 1; /* readings stay readable even when the bench is busy */
 }
 .experiment-lab-app .grid__name {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semibold);
 }
 .experiment-lab-app .grid__col {
   text-align: center;
 }
+/* Evidence chip: mono, tabular figures so readings read like instrument output
+   and never jitter (equal-width digits) as values change. */
 .experiment-lab-app .gcell {
   text-align: center;
-  font-size: 11px;
-  padding: 4px 2px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.2px;
+  padding: var(--sp-1) 2px;
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.03);
   color: var(--ink-dim);
@@ -710,11 +879,25 @@
   appearance: none;
   border: none;
   border-radius: 12px;
-  font-size: 14px;
-  font-weight: 600;
-  padding: 12px 16px;
+  min-height: var(--tap-min);
+  font-family: var(--font-display);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.1px;
+  padding: var(--sp-5) var(--sp-7);
   color: var(--ink);
   cursor: pointer;
+  transition:
+    transform var(--motion-fast) var(--ease-out),
+    filter var(--motion-base) var(--ease-out),
+    box-shadow var(--motion-base) var(--ease-out),
+    background var(--motion-base) var(--ease-out);
+}
+.experiment-lab-app .btn:active:not(:disabled) {
+  transform: scale(var(--press-scale));
+}
+.experiment-lab-app .btn:disabled {
+  cursor: default;
 }
 .experiment-lab-app .btn--block {
   width: 100%;
@@ -723,6 +906,10 @@
   flex: 1 1 auto;
   background: linear-gradient(180deg, #2f73ff, #1c4fd6);
   box-shadow: 0 6px 18px rgba(40, 90, 220, 0.45);
+}
+.experiment-lab-app .btn--primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow: 0 8px 22px rgba(40, 90, 220, 0.55);
 }
 .experiment-lab-app .btn--primary:disabled {
   background: #1a2340;
@@ -734,6 +921,13 @@
   border: 1px solid var(--panel-line);
   color: var(--ink-dim);
 }
+.experiment-lab-app .btn--ghost:hover:not(:disabled) {
+  border-color: var(--beam);
+  color: var(--beam-warm);
+}
+.experiment-lab-app .btn--ghost:disabled {
+  opacity: 0.45;
+}
 
 .experiment-lab-app .hints {
   display: flex;
@@ -744,12 +938,21 @@
 }
 .experiment-lab-app .hints__line {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-md);
+  line-height: 1.4;
   color: var(--warn);
   background: rgba(20, 26, 48, 0.92);
   border: 1px solid rgba(255, 209, 102, 0.25);
   border-radius: 10px;
-  padding: 6px 10px;
+  padding: var(--sp-2) var(--sp-4);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  text-align: left;
+}
+.experiment-lab-app .hints__icon {
+  --xl-icon-size: 16px;
+  margin-top: 1px;
 }
 
 /* ---- Overlays ---- */
@@ -763,7 +966,7 @@
   justify-content: center;
   padding: 18px;
   z-index: 10;
-  animation: xl-fade-in 0.25s ease;
+  animation: xl-fade-in var(--motion-enter) var(--ease-out);
 }
 @keyframes xl-fade-in {
   from {
@@ -773,6 +976,8 @@
     opacity: 1;
   }
 }
+/* The card rises from its trigger (the bench below), scaling up as it enters, so
+   overlays feel launched rather than snapped in. */
 .experiment-lab-app .card {
   width: 100%;
   max-width: 320px;
@@ -782,25 +987,40 @@
   padding: 20px;
   box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6);
   text-align: center;
+  animation: xl-card-enter var(--motion-enter) var(--ease-out) both;
+}
+@keyframes xl-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 .experiment-lab-app .card--wide {
   max-width: 340px;
 }
 .experiment-lab-app .card__title {
-  margin: 0 0 8px;
-  font-size: 22px;
+  margin: 0 0 var(--sp-3);
+  font-family: var(--font-display);
+  font-weight: var(--fw-bold);
+  font-size: var(--fs-3xl);
+  letter-spacing: -0.2px;
   color: var(--beam-warm);
   text-shadow: 0 0 16px rgba(var(--beam-rgb), 0.35);
 }
 .experiment-lab-app .card__body {
-  margin: 0 0 16px;
-  font-size: 14px;
-  line-height: 1.5;
+  margin: 0 0 var(--sp-7);
+  font-size: var(--fs-lg);
+  line-height: 1.55;
   color: var(--ink-dim);
 }
 .experiment-lab-app .card__hint {
-  margin: -4px 0 14px;
-  font-size: 12px;
+  margin: -4px 0 var(--sp-6);
+  font-size: var(--fs-md);
+  line-height: 1.45;
   color: var(--ink-dim);
 }
 
@@ -847,9 +1067,27 @@
   border: 1px solid var(--panel-line);
   background: rgba(20, 28, 50, 0.8);
   color: var(--ink-dim);
-  font-size: 12px;
-  padding: 7px 10px;
+  font-size: var(--fs-sm);
+  min-height: var(--tap-min);
+  padding: var(--sp-2) var(--sp-4);
   border-radius: 999px;
+  cursor: pointer;
+  transition:
+    transform var(--motion-fast) var(--ease-out),
+    border-color var(--motion-base) var(--ease-out),
+    color var(--motion-base) var(--ease-out),
+    box-shadow var(--motion-base) var(--ease-out);
+}
+.experiment-lab-app .pill:hover:not(:disabled):not(.is-chosen) {
+  border-color: var(--beam);
+  color: var(--beam-warm);
+}
+.experiment-lab-app .pill:active:not(:disabled) {
+  transform: scale(var(--press-scale));
+}
+.experiment-lab-app .pill:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .experiment-lab-app .pill.is-chosen {
   border-color: var(--beam);
@@ -876,8 +1114,14 @@
 }
 .experiment-lab-app .predict-verdict {
   margin: 6px 0 0;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.experiment-lab-app .predict-verdict__icon {
+  --xl-icon-size: 16px;
 }
 .experiment-lab-app .predict-verdict.is-correct {
   color: var(--beam);
@@ -926,23 +1170,38 @@
 .experiment-lab-app .reveal__cat {
   margin-top: 2px;
   color: var(--beam-warm);
-  font-weight: 700;
-  font-size: 13px;
+  font-family: var(--font-display);
+  font-weight: var(--fw-bold);
+  font-size: var(--fs-lg);
+  letter-spacing: 0.1px;
   text-shadow: 0 0 12px rgba(var(--beam-rgb), 0.4);
   /* The withheld concept lands last, with an earned pulse. It starts one full
      beat after its row so it reads as "…and it was a Suspension". */
   animation: xl-concept-pulse 0.6s ease both;
   animation-delay: calc(0.4s + var(--beat-index, 0) * 0.09s);
 }
+.experiment-lab-app .reveal__row--target .reveal__cat {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.experiment-lab-app .reveal__cat-icon {
+  --xl-icon-size: 15px;
+  color: var(--good);
+}
 .experiment-lab-app .reveal__def {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--ink-dim);
-  line-height: 1.4;
+  line-height: 1.45;
 }
 .experiment-lab-app .reveal__score {
-  font-size: 15px;
+  font-size: var(--fs-xl);
   color: var(--ink);
+}
+.experiment-lab-app .reveal__score strong {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .experiment-lab-app .reveal__row--score.is-perfect {
   border-color: var(--beam);
@@ -1006,10 +1265,13 @@
 }
 .experiment-lab-app .complete__beam {
   position: relative;
-  font-size: 44px;
+  color: var(--beam-warm);
   filter: drop-shadow(0 0 18px rgba(var(--beam-rgb), 0.8));
   margin-bottom: 6px;
   animation: xl-concept-pulse 0.7s ease 0.5s both;
+}
+.experiment-lab-app .complete__beam-icon {
+  --xl-icon-size: var(--xl-icon-size-lg);
 }
 @keyframes xl-beam-sweep {
   from {
@@ -1020,19 +1282,40 @@
   }
 }
 
-/* ---- Reduced motion ---- */
-/* The viewport's first reduced-motion guard, scoped to the reveal/finale motion
-   added here: staging collapses to an instant, non-animated reveal. */
+/* ---- Reduced motion (one consolidated guard) ---- */
+/* The single reduced-motion boundary for the whole viewport. It covers both the
+   staged reveal/finale motion (introduced in #91) AND the interaction/overlay
+   motion added here (press feedback, hover transitions, overlay + card entrance,
+   ambient beaker animations): everything collapses to an instant, static state.
+   Purely-informative beaker visuals still render — only their motion stops. */
 @media (prefers-reduced-motion: reduce) {
+  /* Kill every transition + animation and any per-beat stagger delay. */
+  .experiment-lab-app *,
+  .experiment-lab-app *::before,
+  .experiment-lab-app *::after {
+    animation-duration: 0.001ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+  /* Land the staged reveal/finale in its final, fully-visible state. */
   .experiment-lab-app .reveal__headline,
   .experiment-lab-app .reveal__row,
   .experiment-lab-app .reveal__cat,
+  .experiment-lab-app .card,
   .experiment-lab-app .complete__beam {
-    animation: none;
-    animation-delay: 0s;
     opacity: 1;
     transform: none;
   }
+  /* Press feedback must not shrink controls when reduced. */
+  .experiment-lab-app .tool:active:not(:disabled),
+  .experiment-lab-app .btn:active:not(:disabled),
+  .experiment-lab-app .pill:active:not(:disabled),
+  .experiment-lab-app .chip:active:not(:disabled),
+  .experiment-lab-app button.grid__row:active:not(:disabled) {
+    transform: none;
+  }
+  /* Decorative one-shot flourishes are removed outright. */
   .experiment-lab-app .complete__sweep {
     animation: none;
     display: none;

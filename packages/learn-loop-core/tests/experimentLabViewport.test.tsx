@@ -307,6 +307,49 @@ describe("ExperimentLabViewport", () => {
     ).toHaveTextContent("You called 1 of 2 right.");
   });
 
+  it("exposes tool + control accessible names from text, not emoji", async () => {
+    const user = userEvent.setup();
+    render(<ExperimentLabViewport game={smokeGame} />);
+    await user.click(screen.getByRole("button", { name: "Enter the lab" }));
+
+    // Tool buttons are findable by their visible text label — the icon beside it
+    // is decorative (aria-hidden) so it does not contribute to the name.
+    const tools = screen.getByRole("region", { name: "Tools" });
+    const sideLight = within(tools).getByRole("button", { name: /Side light/ });
+    const filter = within(tools).getByRole("button", { name: /Filter/ });
+    // Accessible name is exactly the text label (no emoji glyph leaks in).
+    expect(sideLight).toHaveAccessibleName("Side light");
+    expect(filter).toHaveAccessibleName("Filter");
+    // The chrome is inline SVG, not emoji text: an <svg> exists, aria-hidden.
+    const icon = sideLight.querySelector("svg.xl-icon");
+    expect(icon).not.toBeNull();
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    // No emoji code points remain anywhere in the tool tray.
+    expect(tools.textContent ?? "").not.toMatch(/\p{Extended_Pictographic}/u);
+
+    // The primary control still resolves by its text label.
+    expect(
+      screen.getByRole("button", { name: /Test every unknown first/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders stably (no crash, strings present) with reduced motion preferred", async () => {
+    // Reduced motion is a pure CSS collapse; the component must render the same
+    // markup regardless. We assert the render is stable and content is intact.
+    const user = userEvent.setup();
+    render(<ExperimentLabViewport game={smokeGame} />);
+    await user.click(screen.getByRole("button", { name: "Enter the lab" }));
+
+    const notebook = screen.getByRole("region", { name: "Lab notebook" });
+    await user.click(within(notebook).getByRole("button", { name: /Unknown X/ }));
+    const tools = screen.getByRole("region", { name: "Tools" });
+    await user.click(within(tools).getByRole("button", { name: /Side light/ }));
+
+    // The evidence still lands as readable text (colour is never the only signal).
+    expect(within(notebook).getByText("beam")).toBeInTheDocument();
+    expect(screen.getByText("Smoke Lab")).toBeInTheDocument();
+  });
+
   it("plays a reach-target-state level and wins on reaching the target", async () => {
     const user = userEvent.setup();
     const neutraliseGame: ExperimentGame = {

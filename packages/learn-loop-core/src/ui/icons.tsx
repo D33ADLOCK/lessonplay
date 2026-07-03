@@ -100,6 +100,26 @@ const complete: IconGlyph = (p) =>
     p,
   );
 
+const soundOn: IconGlyph = (p) =>
+  // A speaker with sound waves — audio on (the mute toggle, unmuted).
+  svg(
+    <>
+      <path d="M4 9v6h3.5L13 20V4L7.5 9Z" />
+      <path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11" />
+    </>,
+    p,
+  );
+
+const soundOff: IconGlyph = (p) =>
+  // A speaker with a slash — audio muted.
+  svg(
+    <>
+      <path d="M4 9v6h3.5L13 20V4L7.5 9Z" />
+      <path d="M16.5 9.5l5 5M21.5 9.5l-5 5" />
+    </>,
+    p,
+  );
+
 /* ---- Tool glyphs ---- */
 
 const light: IconGlyph = (p) =>
@@ -222,6 +242,8 @@ export const ICON_REGISTRY: Record<string, IconGlyph> = {
   "verdict-correct": verdictCorrect,
   "verdict-wrong": verdictWrong,
   complete,
+  "sound-on": soundOn,
+  "sound-off": soundOff,
   generic,
   // Tools (mirror the previous TOOL_ICON emoji ids)
   light,

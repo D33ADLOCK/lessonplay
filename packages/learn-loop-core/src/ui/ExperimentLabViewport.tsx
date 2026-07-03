@@ -449,6 +449,10 @@ function beatKey(
   return beat.kind === "classify" ? beat.id : `${beat.kind}-${index}`;
 }
 
+function assertNever(value: never): never {
+  throw new Error(`Unhandled reveal beat: ${JSON.stringify(value)}`);
+}
+
 /**
  * One staged reveal beat. `--beat-index` (set inline) drives the CSS entrance
  * delay so staging is pure presentation with no timers or extra React state. The
@@ -499,16 +503,20 @@ function RevealBeatRow({
     );
   }
 
-  return (
-    <div className="reveal__row reveal__row--target" style={style}>
-      <div className="reveal__cat">
-        <span>
-          Target reached{beat.targetLabel ? `: ${beat.targetLabel}` : ""}
-        </span>
-        <Icon id="verdict-correct" className="reveal__cat-icon" decorative />
+  if (beat.kind === "reach-target-state") {
+    return (
+      <div className="reveal__row reveal__row--target" style={style}>
+        <div className="reveal__cat">
+          <span>
+            Target reached{beat.targetLabel ? `: ${beat.targetLabel}` : ""}
+          </span>
+          <Icon id="verdict-correct" className="reveal__cat-icon" decorative />
+        </div>
       </div>
-    </div>
-  );
+    );
+  }
+
+  return assertNever(beat);
 }
 
 function Overlay({

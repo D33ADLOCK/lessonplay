@@ -56,10 +56,34 @@ export {
   type ExperimentLabViewportProps,
 } from "./ExperimentLabViewport";
 export {
+  Icon,
+  getIconGlyph,
+  ICON_REGISTRY,
+  FALLBACK_ICON_ID,
+  type IconProps,
+  type IconGlyph,
+} from "./icons";
+export {
+  evidenceCellDisplay,
+  VISUAL_CELL,
+  EMPTY_CELL,
+  type EvidenceCellDisplay,
+  type EvidenceReadingLike,
+} from "./evidenceCell";
+export {
   useExperimentSession,
   EXPERIMENT_OBSERVE_MS,
   type ExperimentSession,
 } from "./useExperimentSession";
+export {
+  buildRevealPresentation,
+  type RevealPresentation,
+  type RevealBeat,
+  type RevealSessionState,
+  type ClassifyRevealBeat,
+  type PredictOutcomeRevealBeat,
+  type ReachTargetRevealBeat,
+} from "./revealPresentation";
 export {
   EXPERIMENT_LAB_PALETTES,
   EXPERIMENT_LAB_ACCENTS,

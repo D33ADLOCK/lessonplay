@@ -1,12 +1,24 @@
-import { useMemo } from "react";
-import type { ReactNode } from "react";
-import type { ExperimentGame, ExperimentVisual } from "../model/experimentLab";
+import { useMemo, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import {
+  isClassifyGoal,
+  type ExperimentGame,
+  type ExperimentVisual,
+} from "../model/experimentLab";
 import { Beaker } from "./Beaker";
 import {
   experimentLabThemeClasses,
   type ExperimentLabThemeInput,
 } from "./experimentLabTheme";
 import { useExperimentSession } from "./useExperimentSession";
+import {
+  buildRevealPresentation,
+  type ClassifyRevealBeat,
+  type PredictOutcomeRevealBeat,
+  type ReachTargetRevealBeat,
+} from "./revealPresentation";
+import { Icon } from "./icons";
+import { evidenceCellDisplay } from "./evidenceCell";
 
 export interface ExperimentLabViewportProps {
   /** The complete, validated discovery game to play. */
@@ -23,35 +35,6 @@ export interface ExperimentLabViewportProps {
   readonly theme?: ExperimentLabThemeInput;
 }
 
-/** A small default icon per common tool id; unknown tools get a generic one. */
-const TOOL_ICON: Record<string, string> = {
-  light: "🔦",
-  settle: "⏳",
-  filter: "🧪",
-  heat: "🔥",
-  stir: "🥄",
-  acid: "💧",
-  base: "🧴",
-  litmus: "🟪",
-  water: "💧",
-  magnet: "🧲",
-  limewater: "🥛",
-  flame: "🔥",
-  evaporate: "♨️",
-};
-
-/** How a recorded reading reads in a notebook cell, keyed by the stable visual. */
-const VISUAL_CELL: Record<ExperimentVisual, { label: string; cls: string }> = {
-  beam: { label: "beam", cls: "gcell--beam" },
-  settle: { label: "sinks", cls: "gcell--settle" },
-  residue: { label: "residue", cls: "gcell--residue" },
-  fizz: { label: "fizz", cls: "gcell--fizz" },
-  "color-change": { label: "colour", cls: "gcell--colour" },
-  gas: { label: "gas", cls: "gcell--gas" },
-  precipitate: { label: "milky", cls: "gcell--ppt" },
-  none: { label: "clear", cls: "gcell--none" },
-};
-
 /** How each possible effect reads as a "what will happen?" prediction choice. */
 const PREDICT_LABEL: Record<ExperimentVisual, string> = {
   beam: "A beam lights up",
@@ -61,6 +44,10 @@ const PREDICT_LABEL: Record<ExperimentVisual, string> = {
   "color-change": "The colour changes",
   gas: "Gas bubbles off",
   precipitate: "It turns milky",
+  conductivity: "The bulb glows",
+  temperature: "It heats up or cools",
+  "ph-scale": "The pH strip changes colour",
+  odour: "A smell is released",
   none: "Nothing changes",
 };
 
@@ -85,11 +72,51 @@ export function ExperimentLabViewport({
 }: ExperimentLabViewportProps) {
   const session = useExperimentSession(game);
   const { state, level } = session;
+  const goal = level.goal;
+
+  // Hints are shown in a dismissible modal so they never cover the bench and can
+  // always be closed. Local UI state — revealed-hint count still lives in the
+  // session reducer; this only tracks whether the panel is open.
+  const [hintsOpen, setHintsOpen] = useState(false);
 
   const categoryById = useMemo(
     () => new Map(game.categories.map((c) => [c.id, c])),
     [game.categories],
   );
+
+  // The Tyndall lamp is apparatus, not decoration: only draw it for games that
+  // actually scatter light. An acid/base bench never fires a beam, so the lamp
+  // would just be a stray box beside the glass.
+  const usesBeam = useMemo(() => {
+    const { ruleSet } = game.definition;
+    return (
+      ruleSet.defaultEffect.visual === "beam" ||
+      ruleSet.rules.some((rule) => rule.effect.visual === "beam")
+    );
+  }, [game.definition]);
+
+  // The staged "aha moment" payoff, derived by the pure, tested reveal model. The
+  // viewport is a shallow shell over it: it only stages (CSS per-beat delay) and
+  // styles the beats, never re-deriving the goal-kind branching here.
+  const reveal = useMemo(
+    () =>
+      buildRevealPresentation(goal, game.categories, {
+        sampleById: session.sampleById,
+        predictionScore: session.predictionScore,
+        targetLabel: session.targetLabel,
+        isLastLevel: state.levelIndex >= game.levels.length - 1,
+      }),
+    [
+      goal,
+      game.categories,
+      game.levels.length,
+      session.sampleById,
+      session.predictionScore,
+      session.targetLabel,
+      state.levelIndex,
+    ],
+  );
+  const nextLabel = reveal.isLastLevel ? "Finish" : "Next case";
 
   const toolShort = (toolId: string): string => {
     const tool = game.definition.tools.find((t) => t.id === toolId);
@@ -112,49 +139,54 @@ export function ExperimentLabViewport({
 
       <main className="stage">
         <div className="stage__label">{session.selectedSample?.label ?? "—"}</div>
+        {session.goalKind === "reach-target-state" && session.targetLabel && (
+          <div className="stage__objective">
+            <Icon id="objective" className="stage__objective-icon" decorative />
+            {session.targetLabel}
+          </div>
+        )}
+        {session.goalKind === "predict-outcome" &&
+          session.promptProgress.total > 0 && (
+            <div className="stage__objective">
+              Prediction{" "}
+              {Math.min(
+                session.promptProgress.index + 1,
+                session.promptProgress.total,
+              )}{" "}
+              of {session.promptProgress.total}
+            </div>
+          )}
         <Beaker
           visual={session.activeVisual}
           cloudy={session.cloudy}
           animating={session.busy}
           gasLabel={session.activeGasLabel}
+          showLamp={usesBeam}
         />
         <p className={`reading ${session.busy ? "is-live" : ""}`}>
           {session.reading ?? "Pick a tool below to test this sample."}
         </p>
         {session.predictionOutcome && (
           <p className={`predict-verdict is-${session.predictionOutcome}`}>
+            <Icon
+              id={
+                session.predictionOutcome === "correct"
+                  ? "verdict-correct"
+                  : "verdict-wrong"
+              }
+              className="predict-verdict__icon"
+              decorative
+            />
             {session.predictionOutcome === "correct"
-              ? "✓ You called it."
-              : "✗ Not what you predicted — now you know."}
+              ? "You called it."
+              : "Not what you predicted — now you know."}
           </p>
         )}
       </main>
 
-      <section className="samples" aria-label="Samples">
-        {level.sampleIds.map((id) => {
-          const s = session.sampleById.get(id);
-          if (!s) return null;
-          const probed = state.notebook.some((e) => e.sampleId === id);
-          return (
-            <button
-              key={id}
-              className={`chip ${id === state.selectedSampleId ? "is-active" : ""} ${
-                probed ? "is-probed" : ""
-              }`}
-              disabled={!session.interactive}
-              onClick={() => session.selectSample(id)}
-            >
-              {s.label}
-              {probed && (
-                <span className="chip__dot" aria-hidden>
-                  •
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </section>
-
+      {/* Free-probe tools. A predict-outcome level is prompt-driven (the tool is
+          named by each prompt), so its bench hides the picker. */}
+      {session.goalKind !== "predict-outcome" && (
       <section className="tools" aria-label="Tools">
         {level.toolIds.map((id) => {
           const t = game.definition.tools.find((tool) => tool.id === id);
@@ -166,14 +198,13 @@ export function ExperimentLabViewport({
               disabled={!session.interactive || !state.selectedSampleId}
               onClick={() => session.selectTool(id)}
             >
-              <span className="tool__icon" aria-hidden>
-                {TOOL_ICON[id] ?? "🔬"}
-              </span>
+              <Icon id={id} className="tool__icon" decorative />
               <span className="tool__label">{t.label}</span>
             </button>
           );
         })}
       </section>
+      )}
 
       {/* The readings grid — the surface you reason from. */}
       <section
@@ -203,14 +234,13 @@ export function ExperimentLabViewport({
             >
               <span className="grid__name">{s.label}</span>
               {level.toolIds.map((tid) => {
-                const r = session.readingFor(sid, tid);
-                const cell = r ? VISUAL_CELL[r.visual] : null;
+                // One pure, tested derivation: structured readout value → gas
+                // token → per-visual word → empty marker. Text is always present
+                // so colour is never the only signal.
+                const cell = evidenceCellDisplay(session.readingFor(sid, tid));
                 return (
-                  <span
-                    key={tid}
-                    className={`gcell ${cell ? cell.cls : "gcell--empty"}`}
-                  >
-                    {cell ? cell.label : "·"}
+                  <span key={tid} className={`gcell ${cell.cls}`}>
+                    {cell.value}
                   </span>
                 );
               })}
@@ -220,33 +250,67 @@ export function ExperimentLabViewport({
       </section>
 
       <footer className="actions">
-        {level.hints.length > 0 &&
-          state.hintsRevealed < level.hints.length && (
-            <button
-              className="btn btn--ghost"
-              disabled={!session.interactive}
-              onClick={session.requestHint}
-            >
-              Hint
-            </button>
-          )}
-        <button
-          className="btn btn--primary"
-          disabled={!session.interactive || !session.canClassify}
-          onClick={session.openClassify}
-        >
-          {session.canClassify ? "Make the call" : "Test every unknown first"}
-        </button>
+        {level.hints.length > 0 && (
+          <button
+            className="btn btn--ghost"
+            disabled={!session.interactive}
+            onClick={() => {
+              // Reveal the first hint on the first open; reopening just re-shows
+              // what's already been unlocked.
+              if (state.hintsRevealed === 0) session.requestHint();
+              setHintsOpen(true);
+            }}
+          >
+            Hint
+          </button>
+        )}
+        {session.goalKind === "classify" && (
+          <button
+            className="btn btn--primary"
+            disabled={!session.interactive || !session.canClassify}
+            onClick={session.openClassify}
+          >
+            {session.canClassify ? "Make the call" : "Test every unknown first"}
+          </button>
+        )}
+        {session.goalKind === "reach-target-state" && (
+          <span className="actions__status">
+            Keep acting until the goal is met.
+          </span>
+        )}
+        {session.goalKind === "predict-outcome" && (
+          <span className="actions__status">
+            {session.predictionScore.correct} right so far
+          </span>
+        )}
       </footer>
 
-      {state.hintsRevealed > 0 && session.interactive && (
-        <div className="hints">
-          {level.hints.slice(0, state.hintsRevealed).map((h) => (
-            <p key={h.id} className="hints__line">
-              💡 {h.text}
-            </p>
-          ))}
-        </div>
+      {hintsOpen && session.interactive && state.hintsRevealed > 0 && (
+        <Overlay>
+          <h2 className="card__title">Hints</h2>
+          <div className="hints">
+            {level.hints.slice(0, state.hintsRevealed).map((h) => (
+              <p key={h.id} className="hints__line">
+                <Icon id="hint" className="hints__icon" decorative />
+                <span>{h.text}</span>
+              </p>
+            ))}
+          </div>
+          {state.hintsRevealed < level.hints.length && (
+            <button
+              className="btn btn--ghost btn--block"
+              onClick={session.requestHint}
+            >
+              Show another hint
+            </button>
+          )}
+          <button
+            className="btn btn--primary btn--block"
+            onClick={() => setHintsOpen(false)}
+          >
+            Got it
+          </button>
+        </Overlay>
       )}
 
       {/* ---- Overlays: framing, the call, and the payoff (no quiz) ---- */}
@@ -284,12 +348,12 @@ export function ExperimentLabViewport({
         </Overlay>
       )}
 
-      {state.phase === "classifying" && (
+      {state.phase === "classifying" && isClassifyGoal(goal) && (
         <Overlay wide>
           <h2 className="card__title">What is each one?</h2>
           <p className="card__hint">Read your notes and decide.</p>
           <div className="classify">
-            {level.goal.classifyIds.map((id) => {
+            {goal.classifyIds.map((id) => {
               const s = session.sampleById.get(id);
               if (!s) return null;
               const wrong =
@@ -301,7 +365,7 @@ export function ExperimentLabViewport({
                 >
                   <span className="classify__name">{s.label}</span>
                   <div className="classify__opts">
-                    {level.goal.categoryIds.map((cid) => (
+                    {goal.categoryIds.map((cid) => (
                       <button
                         key={cid}
                         className={`pill ${
@@ -325,9 +389,7 @@ export function ExperimentLabViewport({
           )}
           <button
             className="btn btn--primary btn--block"
-            disabled={level.goal.classifyIds.some(
-              (id) => !state.assignments[id],
-            )}
+            disabled={goal.classifyIds.some((id) => !state.assignments[id])}
             onClick={session.submitClassification}
           >
             Submit
@@ -337,32 +399,21 @@ export function ExperimentLabViewport({
 
       {state.phase === "revealed" && (
         <Overlay wide>
-          <h2 className="card__title">Right!</h2>
+          {/* The staged discovery payoff. The headline credits the learner's
+              reasoning; each beat enters in sequence (CSS per-index delay); the
+              withheld concept lands last, emphasized, as the trophy. */}
+          <h2 className="card__title reveal__headline">{reveal.headline}</h2>
           {level.outro && <p className="card__body">{level.outro}</p>}
-          <div className="reveal">
-            {level.goal.classifyIds.map((id) => {
-              const s = session.sampleById.get(id);
-              if (!s) return null;
-              const cat = categoryById.get(s.categoryId);
-              return (
-                <div key={id} className="reveal__row">
-                  <div className="reveal__head">
-                    <strong>{s.label}</strong>
-                    <span className="reveal__real">{s.revealLabel}</span>
-                  </div>
-                  <div className="reveal__cat">{cat?.label}</div>
-                  {cat?.definition && (
-                    <p className="reveal__def">{cat.definition}</p>
-                  )}
-                </div>
-              );
-            })}
+          <div className="reveal" aria-label="Reveal">
+            {reveal.beats.map((beat, index) => (
+              <RevealBeatRow key={beatKey(beat, index)} beat={beat} index={index} />
+            ))}
           </div>
           <button
             className="btn btn--primary btn--block"
             onClick={session.nextLevel}
           >
-            {state.levelIndex >= game.levels.length - 1 ? "Finish" : "Next case"}
+            {nextLabel}
           </button>
         </Overlay>
       )}
@@ -370,8 +421,10 @@ export function ExperimentLabViewport({
       {state.phase === "complete" && (
         <Overlay>
           <div className="complete">
+            {/* On-brand beam-sweep finale (dark-glow, never confetti). */}
+            <div className="complete__sweep" aria-hidden />
             <div className="complete__beam" aria-hidden>
-              🔦
+              <Icon id="complete" className="complete__beam-icon" decorative />
             </div>
             <h1 className="card__title">Case closed</h1>
             <p className="card__body">{completionMessage}</p>
@@ -386,6 +439,84 @@ export function ExperimentLabViewport({
       )}
     </div>
   );
+}
+
+/** A stable render key for a beat (the sample id for classify, kind otherwise). */
+function beatKey(
+  beat: ClassifyRevealBeat | PredictOutcomeRevealBeat | ReachTargetRevealBeat,
+  index: number,
+): string {
+  return beat.kind === "classify" ? beat.id : `${beat.kind}-${index}`;
+}
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled reveal beat: ${JSON.stringify(value)}`);
+}
+
+/**
+ * One staged reveal beat. `--beat-index` (set inline) drives the CSS entrance
+ * delay so staging is pure presentation with no timers or extra React state. The
+ * markup per kind preserves the on-screen strings behavior relies on: the concept
+ * label, the reveal label, the score line, the target-reached line.
+ */
+function RevealBeatRow({
+  beat,
+  index,
+}: {
+  readonly beat:
+    | ClassifyRevealBeat
+    | PredictOutcomeRevealBeat
+    | ReachTargetRevealBeat;
+  readonly index: number;
+}) {
+  const style = { ["--beat-index" as string]: index } as CSSProperties;
+
+  if (beat.kind === "classify") {
+    return (
+      <div className="reveal__row" style={style}>
+        <div className="reveal__head">
+          <strong>{beat.sampleLabel}</strong>
+          {beat.revealLabel && (
+            <span className="reveal__real">{beat.revealLabel}</span>
+          )}
+        </div>
+        {/* The withheld concept, granted last, emphasized as the trophy. */}
+        <div className="reveal__cat">{beat.categoryLabel}</div>
+        {beat.definition && <p className="reveal__def">{beat.definition}</p>}
+      </div>
+    );
+  }
+
+  if (beat.kind === "predict-outcome") {
+    return (
+      <div
+        className={`reveal__row reveal__row--score ${
+          beat.perfect ? "is-perfect" : ""
+        }`}
+        style={style}
+      >
+        <div className="reveal__score">
+          You called <strong>{beat.correct}</strong> of {beat.total} right.
+        </div>
+        {beat.perfect && <div className="reveal__cat">A perfect read.</div>}
+      </div>
+    );
+  }
+
+  if (beat.kind === "reach-target-state") {
+    return (
+      <div className="reveal__row reveal__row--target" style={style}>
+        <div className="reveal__cat">
+          <span>
+            Target reached{beat.targetLabel ? `: ${beat.targetLabel}` : ""}
+          </span>
+          <Icon id="verdict-correct" className="reveal__cat-icon" decorative />
+        </div>
+      </div>
+    );
+  }
+
+  return assertNever(beat);
 }
 
 function Overlay({

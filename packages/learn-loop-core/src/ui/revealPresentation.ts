@@ -128,7 +128,7 @@ function classifyBeats(
       revealLabel: optional(sample.revealLabel),
       // The concept label falls back to the raw category id if the author never
       // named it, so the trophy slot is never empty text.
-      categoryLabel: category?.label ?? sample.categoryId,
+      categoryLabel: optional(category?.label) ?? sample.categoryId,
       definition: optional(category?.definition),
     });
   }

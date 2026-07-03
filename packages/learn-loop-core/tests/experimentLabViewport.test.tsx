@@ -312,7 +312,12 @@ describe("ExperimentLabViewport", () => {
           },
           scaffolding: "open",
           predictionRequired: false,
-          hints: [],
+          hints: [
+            {
+              id: "h1",
+              text: "The reactive sample gives off visible gas; the inert one stays quiet.",
+            },
+          ],
         },
       ],
     };
@@ -322,6 +327,10 @@ describe("ExperimentLabViewport", () => {
     // Opens straight into the first prediction (no free tool picker).
     expect(screen.queryByRole("region", { name: "Tools" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Predict first" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Hint" }));
+    expect(screen.getByRole("heading", { name: "Hints" })).toBeInTheDocument();
+    expect(screen.getByText(/reactive sample gives off visible gas/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Got it" }));
 
     // Correct on the metal (gas).
     await user.click(screen.getByRole("button", { name: "Gas bubbles off" }));

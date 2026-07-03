@@ -375,8 +375,8 @@ function solveClassify(
 /**
  * predict-outcome: prove each prompt names a real sample/tool (and a resolvable
  * operand, for binary prompts) on the bench, and that the prompts are not
- * answerable by one repeated guess — the correct visual must vary across at
- * least two prompts (guided tutorials are exempt).
+ * answerable by one repeated guess — the correct evidence token must vary
+ * across at least two prompts (guided tutorials are exempt).
  */
 function solvePredictOutcome(
   definition: ExperimentDefinition,
@@ -394,8 +394,8 @@ function solvePredictOutcome(
     );
   }
 
-  // The distinct *visuals* a learner would have to predict across the prompts.
-  const predictedVisuals: string[] = [];
+  // The distinct evidence tokens a learner would have to predict across prompts.
+  const predictedEvidence: string[] = [];
   for (const prompt of goal.prompts) {
     const sample = definition.samples.find((s) => s.id === prompt.sampleId);
     if (!sample) {
@@ -429,12 +429,12 @@ function solvePredictOutcome(
       definition.ruleSet,
       operandState,
     );
-    predictedVisuals.push(effect.visual);
+    predictedEvidence.push(effectEvidenceToken(effect));
   }
 
-  const distinctVisuals = new Set(predictedVisuals).size;
+  const distinctEvidence = new Set(predictedEvidence).size;
   const guessable =
-    !isTutorial && (goal.prompts.length < 2 || distinctVisuals < 2);
+    !isTutorial && (goal.prompts.length < 2 || distinctEvidence < 2);
   if (guessable) {
     errors.push(
       `level "${level.id}" is guessable: its predict-outcome prompts do not have at least two different answers, so a single repeated prediction wins`,

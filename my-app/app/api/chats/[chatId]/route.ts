@@ -10,6 +10,10 @@ import {
   getMessages,
   updateChatTitle,
 } from '@/lib/db/queries'
+import {
+  enumerateChatStorage,
+  scheduleChatStorageCleanup,
+} from '@/lib/storage-reconciler-runtime'
 
 function getMessageText(content: unknown) {
   if (typeof content === 'string') {
@@ -153,10 +157,35 @@ export async function DELETE(
     return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
   }
 
+  // Enumerate before the cascade: an attachment's object key is keyed by
+  // uploader, not by chat, so once the row is gone nothing can say the object
+  // ever belonged to this chat. A failure to enumerate must not block the
+  // deletion itself — the reconciliation sweep still covers the chat-prefixed
+  // classes.
+  let inventory: Awaited<ReturnType<typeof enumerateChatStorage>> | null = null
+
+  try {
+    inventory = await enumerateChatStorage(chatId)
+  } catch (error) {
+    console.error(`Failed to enumerate storage for chat ${chatId} before deletion`, error)
+  }
+
   const deleted = await deleteChat({ id: chatId, clerkUserId: userId })
 
   if (!deleted) {
     return NextResponse.json({ error: 'Chat not found' }, { status: 404 })
+  }
+
+  // Only now that the chat is really gone is it safe to queue its objects for
+  // removal. Scheduling is one bounded write; the deletions themselves run
+  // after the response, so a chat with hundreds of objects never holds the
+  // request open.
+  if (inventory) {
+    try {
+      await scheduleChatStorageCleanup(inventory)
+    } catch (error) {
+      console.error(`Failed to schedule storage cleanup for chat ${chatId}`, error)
+    }
   }
 
   return NextResponse.json({ ok: true })

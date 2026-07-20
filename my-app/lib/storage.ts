@@ -1,8 +1,10 @@
 import "server-only";
 
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -179,6 +181,57 @@ export async function uploadTextObject({
   }
 
   return { url: getPublicUrl(path), path };
+}
+
+/**
+ * Every key under `prefix`, following pagination to the end so a caller that
+ * enumerates a chat's objects gets all of them, not just the first page.
+ */
+export async function listObjectKeys(prefix: string): Promise<string[]> {
+  const s3 = getS3Client();
+  const keys: string[] = [];
+  let continuationToken: string | undefined;
+
+  do {
+    const result = await s3.send(
+      new ListObjectsV2Command({
+        Bucket: getBucketName(),
+        Prefix: prefix,
+        ContinuationToken: continuationToken,
+      }),
+    );
+
+    for (const object of result.Contents ?? []) {
+      if (object.Key) {
+        keys.push(object.Key);
+      }
+    }
+
+    continuationToken = result.IsTruncated
+      ? result.NextContinuationToken
+      : undefined;
+  } while (continuationToken);
+
+  return keys;
+}
+
+/**
+ * Remove one object. S3 delete is already idempotent — deleting a key that is
+ * not there succeeds — which is what lets a retried or repeated cleanup
+ * converge instead of erroring.
+ */
+export async function deleteObject(objectKey: string): Promise<void> {
+  try {
+    await getS3Client().send(
+      new DeleteObjectCommand({
+        Bucket: getBucketName(),
+        Key: objectKey,
+      }),
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to delete object ${objectKey} from storage: ${message}`);
+  }
 }
 
 export async function uploadGameHtml({

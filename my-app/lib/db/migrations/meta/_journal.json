@@ -64,6 +64,13 @@
       "when": 1784550042317,
       "tag": "0008_flippant_molten_man",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1784551516900,
+      "tag": "0009_familiar_rawhide_kid",
+      "breakpoints": true
     }
   ]
 }

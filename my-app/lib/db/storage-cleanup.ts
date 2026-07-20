@@ -1,0 +1,162 @@
+/**
+ * The durable half of `StorageReconciler` (`lib/storage-reconciler.ts`): the
+ * retry journal for outstanding object deletions, plus the database reads the
+ * reconciler needs to know what a chat owns and which chats still exist.
+ *
+ * The policy — what gets deleted, in what class, and how many times a failure
+ * is retried — lives in the reconciler. This file only moves rows.
+ */
+
+import "server-only";
+
+import { and, eq, isNotNull, lt, sql } from "drizzle-orm";
+
+import type {
+  StorageCleanupJournal,
+  StorageObjectClass,
+  StorageReconcilerCatalog,
+} from "@/lib/storage-reconciler";
+import db, { type Database } from "./connection";
+import {
+  attachments,
+  chats,
+  draft_revisions,
+  game_versions,
+  storage_cleanup_tasks,
+} from "./schema";
+
+function requireDb(): Database {
+  if (!db) {
+    throw new Error("POSTGRES_URL is not configured");
+  }
+
+  return db;
+}
+
+/** The journal, backed by the `storage_cleanup_tasks` table. */
+export function createDatabaseStorageCleanupJournal(): StorageCleanupJournal {
+  return {
+    async enqueue(entries) {
+      if (entries.length === 0) {
+        return;
+      }
+
+      await requireDb()
+        .insert(storage_cleanup_tasks)
+        .values(
+          entries.map((entry) => ({
+            chat_id: entry.chatId,
+            object_key: entry.objectKey,
+            object_class: entry.objectClass,
+          })),
+        )
+        // A key already awaiting deletion keeps its attempt count; re-enqueueing
+        // must never reset the budget that stops an unremovable object from
+        // being retried forever.
+        .onConflictDoNothing({ target: storage_cleanup_tasks.object_key });
+    },
+
+    async listPending({ limit, maxAttempts, chatId }) {
+      const conditions = [
+        // `Infinity` means "everything the journal tracks", which the
+        // reconciler uses to avoid attempting one object twice in a pass.
+        Number.isFinite(maxAttempts)
+          ? lt(storage_cleanup_tasks.attempts, maxAttempts)
+          : undefined,
+        chatId ? eq(storage_cleanup_tasks.chat_id, chatId) : undefined,
+      ].filter((condition) => condition !== undefined);
+
+      const rows = await requireDb()
+        .select({
+          chatId: storage_cleanup_tasks.chat_id,
+          objectKey: storage_cleanup_tasks.object_key,
+          objectClass: storage_cleanup_tasks.object_class,
+          attempts: storage_cleanup_tasks.attempts,
+          lastError: storage_cleanup_tasks.last_error,
+        })
+        .from(storage_cleanup_tasks)
+        .where(conditions.length > 0 ? and(...conditions) : undefined)
+        .orderBy(storage_cleanup_tasks.created_at)
+        .limit(limit);
+
+      return rows.map((row) => ({
+        ...row,
+        objectClass: row.objectClass as StorageObjectClass,
+      }));
+    },
+
+    async settle(objectKey) {
+      await requireDb()
+        .delete(storage_cleanup_tasks)
+        .where(eq(storage_cleanup_tasks.object_key, objectKey));
+    },
+
+    async recordFailure(objectKey, reason) {
+      await requireDb()
+        .update(storage_cleanup_tasks)
+        .set({
+          attempts: sql`${storage_cleanup_tasks.attempts} + 1`,
+          last_error: reason,
+        })
+        .where(eq(storage_cleanup_tasks.object_key, objectKey));
+    },
+  };
+}
+
+/** The reads the reconciler makes against the application's own tables. */
+export function createDatabaseStorageReconcilerCatalog(): StorageReconcilerCatalog {
+  return {
+    async listChatAttachmentKeys(chatId) {
+      const rows = await requireDb()
+        .select({ objectKey: attachments.object_key })
+        .from(attachments)
+        .where(eq(attachments.chat_id, chatId));
+
+      return rows.map((row) => row.objectKey);
+    },
+
+    async listLiveChatIds() {
+      const rows = await requireDb().select({ id: chats.id }).from(chats);
+      return rows.map((row) => row.id);
+    },
+
+    async listAbandonedPublicationObjects({ limit }) {
+      const rows = await requireDb()
+        .select({
+          versionId: game_versions.id,
+          chatId: game_versions.chat_id,
+          objectKeys: game_versions.abandoned_object_keys,
+        })
+        .from(game_versions)
+        .where(
+          and(
+            eq(game_versions.status, "failed"),
+            isNotNull(game_versions.abandoned_object_keys),
+          ),
+        )
+        .orderBy(game_versions.created_at)
+        .limit(limit);
+
+      return rows.map((row) => ({
+        versionId: row.versionId,
+        chatId: row.chatId,
+        objectKeys: (row.objectKeys as string[] | null) ?? [],
+      }));
+    },
+
+    async clearAbandonedPublicationObjects(versionId) {
+      await requireDb()
+        .update(game_versions)
+        .set({ abandoned_object_keys: null })
+        .where(eq(game_versions.id, versionId));
+    },
+
+    async clearChatDraftState(chatId) {
+      // The chat's cascade normally takes these with it; this makes the policy
+      // explicit and covers a cleanup that runs for an already-deleted chat.
+      await requireDb()
+        .delete(draft_revisions)
+        .where(eq(draft_revisions.chat_id, chatId));
+    },
+  };
+}

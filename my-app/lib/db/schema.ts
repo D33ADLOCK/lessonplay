@@ -175,3 +175,45 @@ export const attachments = pgTable("attachments", {
 
 export type Attachment = InferSelectModel<typeof attachments>;
 export type NewAttachment = InferInsertModel<typeof attachments>;
+
+/**
+ * One storage object still owed a deletion. Written by `StorageReconciler`
+ * (`lib/storage-reconciler.ts`) when a chat is deleted, before any object is
+ * touched, so a cleanup interrupted by a crash or a transient storage error
+ * leaves a durable record the next reconciliation pass retries.
+ *
+ * `chat_id` is deliberately *not* a foreign key: the row exists precisely
+ * because the chat it belonged to is already gone.
+ */
+export const storage_cleanup_tasks = pgTable(
+  "storage_cleanup_tasks",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    chat_id: uuid("chat_id"),
+    object_key: text("object_key").notNull(),
+    /** game-html | source-snapshot | attachment | abandoned-publication. */
+    object_class: varchar("object_class", { length: 32 }).notNull(),
+    /** Failed removals so far. The retention policy caps how many are retried. */
+    attempts: integer("attempts").notNull().default(0),
+    last_error: text("last_error"),
+    created_at: timestamp("created_at").notNull().defaultNow(),
+    updated_at: timestamp("updated_at")
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => ({
+    // One outstanding task per object: re-enqueueing a key that is already
+    // pending must not create a second task with a reset attempt count.
+    objectKeyUnique: uniqueIndex("storage_cleanup_tasks_object_key_uq").on(
+      table.object_key,
+    ),
+    chatIdIdx: index("storage_cleanup_tasks_chat_id_idx").on(table.chat_id),
+    attemptsIdx: index("storage_cleanup_tasks_attempts_idx").on(table.attempts),
+  }),
+);
+
+export type StorageCleanupTaskRow = InferSelectModel<typeof storage_cleanup_tasks>;
+export type NewStorageCleanupTaskRow = InferInsertModel<
+  typeof storage_cleanup_tasks
+>;

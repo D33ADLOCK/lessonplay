@@ -2,19 +2,23 @@ import 'server-only'
 
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { statSync } from 'node:fs'
-import { execFile } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
-import { promisify } from 'node:util'
 
 import type { DraftRevision } from './draft-revision-store'
+import {
+  resolveGeneratedCodeSandbox,
+  sandboxFailureSummary,
+  sandboxLimitsForBuild,
+  type SandboxAdapter,
+  type SandboxLimits,
+  type SandboxSuccess,
+} from './generated-code-sandbox'
 import {
   resolveProjectContract,
   type ProjectKind,
   type PublishRejectionReason,
 } from './project-contract.mjs'
-
-const execFileAsync = promisify(execFile)
 
 type BundleLearnLoopDraftInput = {
   /**
@@ -26,6 +30,12 @@ type BundleLearnLoopDraftInput = {
   revision: DraftRevision
   title: string
   tempParentDir?: string
+  /**
+   * The isolation backend generated code runs behind. Injectable so tests and
+   * local development can stand a fake in front of the same contract; there is
+   * no path that executes generated code without one.
+   */
+  sandbox?: SandboxAdapter
 }
 
 type ViteBuildError = Error & {
@@ -190,65 +200,59 @@ async function runViteBundleWorker({
   tempDir,
   distDir,
   outputPath,
+  sandbox,
+  limits,
 }: {
   appRoot: string
   workspaceRoot: string
   tempDir: string
   distDir: string
   outputPath: string
+  sandbox: SandboxAdapter
+  limits: SandboxLimits
 }) {
-  const workerPath = path.join(appRoot, 'lib', 'agent', 'learn-loop-bundler-worker.mjs')
+  const result = await sandbox.run({
+    label: 'game bundler',
+    entry: path.join(appRoot, 'lib', 'agent', 'learn-loop-bundler-worker.mjs'),
+    payload: { appRoot, workspaceRoot, tempDir, distDir, outputPath },
+    cwd: appRoot,
+    limits,
+  })
 
-  try {
-    const { stdout } = await execFileAsync(
-      process.execPath,
-      [
-        workerPath,
-        JSON.stringify({
-          appRoot,
-          workspaceRoot,
-          tempDir,
-          distDir,
-          outputPath,
-        }),
-      ],
-      {
-        cwd: appRoot,
-        maxBuffer: 1024 * 1024,
-      },
-    )
-
-    const result = JSON.parse(stdout || '{"ok":true}') as WorkerResult
-
-    if (!result.ok) {
-      throw new Error(result.error || 'Learn Loop Vite worker failed')
-    }
-  } catch (error) {
-    if (error instanceof Error && 'stdout' in error) {
-      const stdout = String((error as Error & { stdout?: unknown }).stdout ?? '').trim()
-      if (stdout) {
-        let result: WorkerResult | undefined
-        try {
-          result = JSON.parse(stdout) as WorkerResult
-        } catch {
-          result = undefined
-        }
-
-        if (result && !result.ok && result.error) {
-          throw new Error(result.error)
-        }
-      }
-    }
-
-    if (error instanceof Error && 'stderr' in error) {
-      const stderr = String((error as Error & { stderr?: unknown }).stderr ?? '').trim()
-      if (stderr) {
-        throw new Error(stderr)
-      }
-    }
-
-    throw error
+  if (!result.ok) {
+    // A sandbox-level failure (killed, over budget, never started) is reported
+    // only through its safe summary — no host paths, no stack, no vendor text.
+    throw new Error(sandboxFailureSummary(result))
   }
+
+  const stdout = result.stdout.trim()
+
+  if (stdout) {
+    let workerResult: WorkerResult | undefined
+    try {
+      workerResult = JSON.parse(stdout) as WorkerResult
+    } catch {
+      workerResult = undefined
+    }
+
+    if (workerResult) {
+      if (workerResult.ok) {
+        return
+      }
+      throw new Error(workerResult.error || 'Learn Loop Vite worker failed')
+    }
+  }
+
+  const stderr = result.stderr.trim()
+  if (stderr) {
+    throw new Error(stderr)
+  }
+
+  if (result.exitCode === 0) {
+    return
+  }
+
+  throw new Error('Learn Loop Vite worker produced no result')
 }
 
 function parseSolvabilityWorkerStdout(
@@ -273,51 +277,60 @@ function parseSolvabilityWorkerStdout(
   }
 }
 
+/**
+ * Reads the gate's own protocol result out of a completed execution. The
+ * sandbox reports whether code *ran*; only this decides what it proved.
+ */
+function readGateResult(execution: SandboxSuccess): PublishGateWorkerResult {
+  const stdout = execution.stdout.trim()
+
+  if (stdout) {
+    return parseSolvabilityWorkerStdout(stdout)
+  }
+
+  return {
+    ok: false,
+    fatal: true,
+    errors: [
+      execution.stderr.trim() || 'Learn Loop publish gate failed before producing JSON',
+    ],
+  }
+}
+
 async function runLearnLoopPublishGate({
   appRoot,
   workspaceRoot,
   tempDir,
   kind,
+  sandbox,
+  limits,
 }: {
   appRoot: string
   workspaceRoot: string
   tempDir: string
   kind: ProjectKind
+  sandbox: SandboxAdapter
+  limits: SandboxLimits
 }) {
-  const workerPath = path.join(appRoot, 'lib', 'agent', 'learn-loop-solvability-worker.mjs')
+  const execution = await sandbox.run({
+    label: 'publish gate',
+    entry: path.join(appRoot, 'lib', 'agent', 'learn-loop-solvability-worker.mjs'),
+    payload: { appRoot, workspaceRoot, tempDir, kind },
+    cwd: appRoot,
+    limits,
+  })
 
-  let result: PublishGateWorkerResult
-
-  try {
-    const { stdout } = await execFileAsync(
-      process.execPath,
-      [workerPath, JSON.stringify({ appRoot, workspaceRoot, tempDir, kind })],
-      { cwd: appRoot, maxBuffer: 1024 * 1024 },
+  // Still fail-closed: a sandbox that killed or never started the gate proved
+  // nothing, so the draft is not publishable — and the refusal carries only the
+  // sandbox's safe summary.
+  if (!execution.ok) {
+    throw new LearnLoopSolvabilityError(
+      [sandboxFailureSummary(execution)],
+      'entry-load-failed',
     )
-    result = parseSolvabilityWorkerStdout(stdout)
-  } catch (error) {
-    if (error instanceof Error && 'stdout' in error) {
-      const execError = error as Error & { stdout?: unknown; stderr?: unknown }
-      const stdout = String(execError.stdout ?? '').trim()
-      result = stdout
-        ? parseSolvabilityWorkerStdout(stdout)
-        : {
-            ok: false,
-            fatal: true,
-            errors: [
-              String(execError.stderr ?? '').trim() ||
-                execError.message ||
-                'Learn Loop publish gate failed before producing JSON',
-            ],
-          }
-    } else {
-      result = {
-        ok: false,
-        fatal: true,
-        errors: [error instanceof Error ? error.message : String(error)],
-      }
-    }
   }
+
+  const result = readGateResult(execution)
 
   // The default is "not publishable": anything other than an explicit ok is a
   // refusal, including output we could not read.
@@ -366,6 +379,7 @@ export async function bundleLearnLoopDraft({
   revision,
   title,
   tempParentDir = os.tmpdir(),
+  sandbox = resolveGeneratedCodeSandbox(),
 }: BundleLearnLoopDraftInput) {
   const kind = revision.projectKind
 
@@ -385,10 +399,21 @@ export async function bundleLearnLoopDraft({
   const distDir = path.join(tempDir, 'dist')
   const outputPath = path.join(tempDir, 'bundle.html')
 
+  // The temp build directory is the only writable path any execution gets, and
+  // it is removed in the `finally` below whatever happens.
+  const limits = sandboxLimitsForBuild(tempDir)
+
   try {
     await writeDraftToTempProject({ tempDir, title, fileMap })
 
-    await runLearnLoopPublishGate({ appRoot, workspaceRoot, tempDir, kind })
+    await runLearnLoopPublishGate({
+      appRoot,
+      workspaceRoot,
+      tempDir,
+      kind,
+      sandbox,
+      limits,
+    })
 
     await runViteBundleWorker({
       appRoot,
@@ -396,6 +421,8 @@ export async function bundleLearnLoopDraft({
       tempDir,
       distDir,
       outputPath,
+      sandbox,
+      limits,
     })
 
     return await readFile(outputPath, 'utf8')

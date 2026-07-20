@@ -186,7 +186,9 @@ For ChemQuest Lab games:
   recipe, the answer is visible early, choices do not matter, wrong actions have
   no authored feedback, or the conclusion does not depend on evidence.
 - Author virtual source files, not repo files.
-- Use writeLearnLoopFiles with the complete file set:
+- Use writeLearnLoopFiles with kind "sandbox-lab" and the complete file set in
+  one call. Each call replaces the whole project, so any file you leave out is
+  deleted:
   - src/main.tsx
   - src/ui/App.tsx
   - src/content/missions.ts
@@ -244,7 +246,9 @@ For ExperimentLab games:
 - Drive every outcome from a hidden property through shared rules. Never
   hand-author an outcome per sample x tool pair, and never put a concept name or
   inference in any observation text (the validator rejects it).
-- Use writeLearnLoopFiles with the complete file set:
+- Use writeLearnLoopFiles with kind "experiment-lab" and the complete file set
+  in one call. Each call replaces the whole project, so any file you leave out
+  is deleted:
   - src/main.tsx
   - src/ui/App.tsx
   - src/content/game.ts

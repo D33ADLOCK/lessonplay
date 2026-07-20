@@ -1,4 +1,4 @@
-import type { InferInsertModel, InferSelectModel } from "drizzle-orm";
+import { sql, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
 import {
   index,
   integer,
@@ -6,6 +6,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
@@ -79,6 +80,48 @@ export const game_versions = pgTable(
 
 export type GameVersion = InferSelectModel<typeof game_versions>;
 export type NewGameVersion = InferInsertModel<typeof game_versions>;
+
+/**
+ * Immutable draft revisions: one row per complete file set the agent wrote for
+ * a chat. Rows are append-only — a later write inserts a new row pointing at
+ * the one it replaced, so the previous state stays recoverable.
+ *
+ * `previous_revision_id` doubles as the concurrency control: two writers that
+ * both believed the same revision was current would have to insert the same
+ * (chat_id, previous_revision_id) pair, which the unique indexes below refuse.
+ * The loser gets a conflict error instead of silently overwriting the winner.
+ */
+export const draft_revisions = pgTable(
+  "draft_revisions",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    chat_id: uuid("chat_id")
+      .notNull()
+      .references(() => chats.id, { onDelete: "cascade" }),
+    previous_revision_id: uuid("previous_revision_id"),
+    project_kind: varchar("project_kind", { length: 32 }).notNull(),
+    manifest: jsonb("manifest").notNull(),
+    content_hash: varchar("content_hash", { length: 64 }).notNull(),
+    files: jsonb("files").notNull(),
+    created_at: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => ({
+    chatIdIdx: index("draft_revisions_chat_id_idx").on(table.chat_id),
+    createdAtIdx: index("draft_revisions_created_at_idx").on(table.created_at),
+    // One successor per revision...
+    chatPreviousUnique: uniqueIndex("draft_revisions_chat_previous_uq")
+      .on(table.chat_id, table.previous_revision_id)
+      .where(sql`${table.previous_revision_id} is not null`),
+    // ...and exactly one root revision per chat, which the index above cannot
+    // cover because SQL treats NULLs as distinct.
+    chatRootUnique: uniqueIndex("draft_revisions_chat_root_uq")
+      .on(table.chat_id)
+      .where(sql`${table.previous_revision_id} is null`),
+  }),
+);
+
+export type DraftRevisionRow = InferSelectModel<typeof draft_revisions>;
+export type NewDraftRevisionRow = InferInsertModel<typeof draft_revisions>;
 
 export const attachments = pgTable("attachments", {
   id: uuid("id").primaryKey().notNull().defaultRandom(),

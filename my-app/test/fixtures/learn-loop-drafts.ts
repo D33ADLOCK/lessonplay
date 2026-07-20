@@ -1,6 +1,13 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 
+import {
+  createDraftRevisionStore,
+  createInMemoryDraftRevisionBackend,
+  type DraftRevision,
+} from '@/lib/agent/draft-revision-store'
+import type { ProjectKind } from '@/lib/agent/project-contract.mjs'
+
 /**
  * Draft file sets for publish-gate tests.
  *
@@ -86,4 +93,24 @@ export const EXPERIMENT_LAB_ENTRY_SOURCE = () => coreFixtureSource('experimentPa
 
 export function toDraftFileList(files: DraftFileMap) {
   return Object.entries(files).map(([filePath, content]) => ({ path: filePath, content }))
+}
+
+/**
+ * Build a real, validated draft revision from a file set. Tests that exercise
+ * bundling or persistence need a revision, not live draft state, so they mint
+ * one here through the same store the app uses.
+ */
+export async function draftRevision(
+  files: DraftFileMap | Array<{ path: string; content: string }>,
+  kind: ProjectKind,
+  chatId = 'chat-fixture',
+): Promise<DraftRevision> {
+  const store = createDraftRevisionStore(createInMemoryDraftRevisionBackend())
+
+  return store.writeRevision({
+    chatId,
+    projectKind: kind,
+    files: Array.isArray(files) ? files : toDraftFileList(files),
+    expectedPreviousRevisionId: null,
+  })
 }

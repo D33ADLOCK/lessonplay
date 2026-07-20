@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
-import { getLearnLoopDraftFileMap } from './learn-loop-draft-store'
+import type { DraftRevision } from './draft-revision-store'
 import {
   resolveProjectContract,
   type ProjectKind,
@@ -17,13 +17,14 @@ import {
 const execFileAsync = promisify(execFile)
 
 type BundleLearnLoopDraftInput = {
-  chatId: string
-  title: string
   /**
-   * Which engine this project is. Declared, never inferred: the gate proves
-   * this kind's canonical entry is valid or refuses to publish.
+   * The exact immutable revision to build. Bundling never re-reads live draft
+   * state, so what is built here is what was validated and persisted. The
+   * revision also carries the declared project kind, which the gate proves —
+   * it is never inferred from the file tree.
    */
-  kind: ProjectKind
+  revision: DraftRevision
+  title: string
   tempParentDir?: string
 }
 
@@ -362,16 +363,17 @@ export function formatLearnLoopBuildError(error: unknown) {
 }
 
 export async function bundleLearnLoopDraft({
-  chatId,
+  revision,
   title,
-  kind,
   tempParentDir = os.tmpdir(),
 }: BundleLearnLoopDraftInput) {
+  const kind = revision.projectKind
+
   // Resolving the contract up front means an unbuildable kind fails before any
   // temp project is written, not deep inside the worker.
   resolveProjectContract(kind)
 
-  const fileMap = getLearnLoopDraftFileMap(chatId)
+  const fileMap = revision.files
 
   if (Object.keys(fileMap).length === 0) {
     throw new Error('Cannot bundle Learn Loop draft with no files')

@@ -7,16 +7,13 @@ import {
   bundleLearnLoopDraft,
   listTempLearnLoopBuildDirs,
 } from '@/lib/agent/learn-loop-bundler'
-import {
-  clearLearnLoopDraftFiles,
-  writeLearnLoopDraftFiles,
-} from '@/lib/agent/learn-loop-draft-store'
+import type { ProjectKind } from '@/lib/agent/project-contract.mjs'
 import {
   EXPERIMENT_LAB_ENTRY_SOURCE,
   SANDBOX_LAB_ENTRY_SOURCE,
+  draftRevision,
   experimentLabDraftFiles,
   sandboxLabDraftFiles,
-  toDraftFileList,
   type DraftFileMap,
 } from './fixtures/learn-loop-drafts'
 
@@ -24,8 +21,8 @@ const CHAT_ID = 'chat-kind-gate'
 
 let tempParentDir: string
 
-function writeDraft(files: DraftFileMap) {
-  writeLearnLoopDraftFiles({ chatId: CHAT_ID, files: toDraftFileList(files) })
+function writeDraft(files: DraftFileMap, kind: ProjectKind) {
+  return draftRevision(files, kind, CHAT_ID)
 }
 
 /**
@@ -35,24 +32,22 @@ function writeDraft(files: DraftFileMap) {
  */
 describe('publish gate — fail-closed, kind-aware', () => {
   beforeEach(async () => {
-    clearLearnLoopDraftFiles(CHAT_ID)
     tempParentDir = await mkdtemp(path.join(os.tmpdir(), 'learn-loop-kind-gate-'))
   })
 
   afterEach(async () => {
-    clearLearnLoopDraftFiles(CHAT_ID)
     await rm(tempParentDir, { recursive: true, force: true })
   })
 
   it('refuses a kind it does not know', async () => {
-    writeDraft(experimentLabDraftFiles())
+    const revision = await writeDraft(experimentLabDraftFiles(), 'experiment-lab')
 
     await expect(
       bundleLearnLoopDraft({
-        chatId: CHAT_ID,
+        // Simulates a revision that reached the bundler carrying a kind this
+        // studio cannot build.
+        revision: { ...revision, projectKind: 'arcade' as never },
         title: 'Mystery Engine',
-        // Simulates a caller that got past the tool schema with a bad kind.
-        kind: 'arcade' as never,
         tempParentDir,
       }),
     ).rejects.toThrow(/Unknown project kind/)
@@ -61,13 +56,12 @@ describe('publish gate — fail-closed, kind-aware', () => {
 
   it('refuses when the declared kind has no canonical entry file at all', async () => {
     // A draft that was never really generated: only a shell main.tsx.
-    writeDraft({ 'src/main.tsx': 'export {}' })
+    const revision = await writeDraft({ 'src/main.tsx': 'export {}' }, 'experiment-lab')
 
     await expect(
       bundleLearnLoopDraft({
-        chatId: CHAT_ID,
+        revision,
         title: 'Nothing Generated',
-        kind: 'experiment-lab',
         tempParentDir,
       }),
     ).rejects.toThrow(/src\/content\/game\.ts/)
@@ -75,18 +69,18 @@ describe('publish gate — fail-closed, kind-aware', () => {
   })
 
   it('refuses when the entry exports nothing of the expected shape', async () => {
-    writeDraft(
+    const revision = await writeDraft(
       experimentLabDraftFiles({
         'src/content/game.ts': 'export const notes = "todo: author the game"',
         'src/main.tsx': 'export {}',
       }),
+      'experiment-lab',
     )
 
     await expect(
       bundleLearnLoopDraft({
-        chatId: CHAT_ID,
+        revision,
         title: 'Empty Entry',
-        kind: 'experiment-lab',
         tempParentDir,
       }),
     ).rejects.toThrow(/did not export/)
@@ -94,18 +88,18 @@ describe('publish gate — fail-closed, kind-aware', () => {
   })
 
   it('refuses fatally when the entry throws while loading', async () => {
-    writeDraft(
+    const revision = await writeDraft(
       experimentLabDraftFiles({
         'src/content/game.ts': 'throw new Error("entry blew up during evaluation")',
         'src/main.tsx': 'export {}',
       }),
+      'experiment-lab',
     )
 
     await expect(
       bundleLearnLoopDraft({
-        chatId: CHAT_ID,
+        revision,
         title: 'Broken Entry',
-        kind: 'experiment-lab',
         tempParentDir,
       }),
     ).rejects.toThrow(/entry blew up during evaluation/)
@@ -113,17 +107,19 @@ describe('publish gate — fail-closed, kind-aware', () => {
   })
 
   it('refuses an experiment-lab project whose entry holds sandbox-lab data', async () => {
-    writeDraft({
-      'src/content/acidBase.ts': sandboxLabDraftFiles()['src/content/acidBase.ts'],
-      'src/content/game.ts': SANDBOX_LAB_ENTRY_SOURCE(),
-      'src/main.tsx': 'export {}',
-    })
+    const revision = await writeDraft(
+      {
+        'src/content/acidBase.ts': sandboxLabDraftFiles()['src/content/acidBase.ts'],
+        'src/content/game.ts': SANDBOX_LAB_ENTRY_SOURCE(),
+        'src/main.tsx': 'export {}',
+      },
+      'experiment-lab',
+    )
 
     await expect(
       bundleLearnLoopDraft({
-        chatId: CHAT_ID,
+        revision,
         title: 'Wrong Engine',
-        kind: 'experiment-lab',
         tempParentDir,
       }),
     ).rejects.toThrow(/sandbox-lab/)
@@ -131,16 +127,18 @@ describe('publish gate — fail-closed, kind-aware', () => {
   })
 
   it('refuses a sandbox-lab project whose entry holds experiment-lab data', async () => {
-    writeDraft({
-      'src/content/missions.ts': EXPERIMENT_LAB_ENTRY_SOURCE(),
-      'src/main.tsx': 'export {}',
-    })
+    const revision = await writeDraft(
+      {
+        'src/content/missions.ts': EXPERIMENT_LAB_ENTRY_SOURCE(),
+        'src/main.tsx': 'export {}',
+      },
+      'sandbox-lab',
+    )
 
     await expect(
       bundleLearnLoopDraft({
-        chatId: CHAT_ID,
+        revision,
         title: 'Wrong Engine Again',
-        kind: 'sandbox-lab',
         tempParentDir,
       }),
     ).rejects.toThrow(/experiment-lab/)
@@ -148,12 +146,11 @@ describe('publish gate — fail-closed, kind-aware', () => {
   })
 
   it('publishes a valid, winnable sandbox-lab game', async () => {
-    writeDraft(sandboxLabDraftFiles())
+    const revision = await writeDraft(sandboxLabDraftFiles(), 'sandbox-lab')
 
     const html = await bundleLearnLoopDraft({
-      chatId: CHAT_ID,
+      revision,
       title: 'Indicator Detective',
-      kind: 'sandbox-lab',
       tempParentDir,
     })
 
@@ -162,12 +159,11 @@ describe('publish gate — fail-closed, kind-aware', () => {
   })
 
   it('publishes a valid, winnable experiment-lab game', async () => {
-    writeDraft(experimentLabDraftFiles())
+    const revision = await writeDraft(experimentLabDraftFiles(), 'experiment-lab')
 
     const html = await bundleLearnLoopDraft({
-      chatId: CHAT_ID,
+      revision,
       title: 'Invisible Particle Detective',
-      kind: 'experiment-lab',
       tempParentDir,
     })
 
@@ -179,20 +175,20 @@ describe('publish gate — fail-closed, kind-aware', () => {
     // The only stage requires the "pink-and-warm" evidence, but the reagent that
     // produces it is removed from the stage's tool list, so no player can clear
     // it. Only the deterministic solver catches this; structure alone is fine.
-    writeDraft(
+    const revision = await writeDraft(
       sandboxLabDraftFiles({
         'src/content/missions.ts': SANDBOX_LAB_ENTRY_SOURCE().replace(
           'toolIds: ["add-base", "add-water"],',
           'toolIds: ["add-water"],',
         ),
       }),
+      'sandbox-lab',
     )
 
     await expect(
       bundleLearnLoopDraft({
-        chatId: CHAT_ID,
+        revision,
         title: 'Unwinnable Lab',
-        kind: 'sandbox-lab',
         tempParentDir,
       }),
     ).rejects.toThrow(/Mission "acid-base-neutralisation"/)
@@ -200,18 +196,18 @@ describe('publish gate — fail-closed, kind-aware', () => {
   })
 
   it('tolerates a non-entry module that cannot load server-side', async () => {
-    writeDraft(
+    const revision = await writeDraft(
       experimentLabDraftFiles({
         // A DOM-only helper: legitimately unloadable in an SSR pass, and not
         // the authoritative entry, so it must not fail a valid build.
         'src/domHelper.ts': 'export const width = document.body.clientWidth',
       }),
+      'experiment-lab',
     )
 
     const html = await bundleLearnLoopDraft({
-      chatId: CHAT_ID,
+      revision,
       title: 'Dom Helper Lab',
-      kind: 'experiment-lab',
       tempParentDir,
     })
 

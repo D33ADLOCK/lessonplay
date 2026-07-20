@@ -41,20 +41,37 @@ vi.mock('@/lib/agent/skills', () => ({
   SKILLS_DIR: '/tmp/skills',
 }))
 
-import { createGameTools } from '@/lib/agent/tools'
 import {
-  clearLearnLoopDraftFiles,
-  writeLearnLoopDraftFiles,
-} from '@/lib/agent/learn-loop-draft-store'
+  createDraftRevisionStore,
+  createInMemoryDraftRevisionBackend,
+  type DraftRevisionStore,
+} from '@/lib/agent/draft-revision-store'
+import { createGameTools } from '@/lib/agent/tools'
+import type { ProjectKind } from '@/lib/agent/project-contract.mjs'
 
 const CHAT_ID = 'chat-123'
 const USER_ID = 'user-abc'
 const DEMO_URL =
   'https://example.supabase.co/storage/v1/object/public/GameBot/chat-123/abc.html'
 
+let draftStore: DraftRevisionStore
+
 function getPublishGame() {
   const tools = createGameTools({ chatId: CHAT_ID, clerkUserId: USER_ID })
   return tools.publishGame
+}
+
+/** Seed the chat's draft with one revision, the way the agent's write tool does. */
+function seedDraft(
+  files: Array<{ path: string; content: string }>,
+  kind: ProjectKind = 'sandbox-lab',
+) {
+  return draftStore.writeRevision({
+    chatId: CHAT_ID,
+    projectKind: kind,
+    files,
+    expectedPreviousRevisionId: null,
+  })
 }
 
 describe('publishGame', () => {
@@ -73,7 +90,7 @@ describe('publishGame', () => {
       }),
     )
     bundleLearnLoopDraft.mockResolvedValue('<html>learn loop</html>')
-    clearLearnLoopDraftFiles(CHAT_ID)
+    draftStore = createDraftRevisionStore(createInMemoryDraftRevisionBackend())
   })
 
   it('writes the version + chat html, uploads, and persists the returned demo url', async () => {
@@ -125,7 +142,7 @@ describe('publishGame', () => {
 describe('publishLearnLoopGame', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    clearLearnLoopDraftFiles(CHAT_ID)
+    draftStore = createDraftRevisionStore(createInMemoryDraftRevisionBackend())
     getChatMetadata.mockResolvedValue({ id: CHAT_ID })
     addGameVersion.mockResolvedValue({ id: 'version-learn-loop' })
     setGameVersionDemoUrl.mockResolvedValue({ id: 'version-learn-loop', demoUrl: DEMO_URL })
@@ -140,11 +157,12 @@ describe('publishLearnLoopGame', () => {
   })
 
   it('persists source, bundles, uploads final HTML, and stores source metadata', async () => {
-    writeLearnLoopDraftFiles({
+    const revision = await seedDraft([{ path: 'src/main.tsx', content: 'main' }])
+    const tools = createGameTools({
       chatId: CHAT_ID,
-      files: [{ path: 'src/main.tsx', content: 'main' }],
+      clerkUserId: USER_ID,
+      draftStore,
     })
-    const tools = createGameTools({ chatId: CHAT_ID, clerkUserId: USER_ID })
 
     const result = await tools.publishLearnLoopGame.execute({
       title: 'Learn Loop Lab',
@@ -159,11 +177,15 @@ describe('publishLearnLoopGame', () => {
         body: 'main',
       }),
     )
-    // The declared kind threads through to the gate; it is never inferred.
+    // Persistence and bundling both received the *same* resolved revision, and
+    // the kind rides on it rather than being re-declared to the gate.
     expect(bundleLearnLoopDraft).toHaveBeenCalledWith({
-      chatId: CHAT_ID,
+      revision: expect.objectContaining({
+        revisionId: revision.revisionId,
+        projectKind: 'sandbox-lab',
+        files: { 'src/main.tsx': 'main' },
+      }),
       title: 'Learn Loop Lab',
-      kind: 'sandbox-lab',
     })
     expect(addGameVersion).toHaveBeenCalledWith({
       chatId: CHAT_ID,
@@ -196,13 +218,72 @@ describe('publishLearnLoopGame', () => {
     })
   })
 
-  it('returns a build error with snapshot metadata and does not publish final HTML', async () => {
-    writeLearnLoopDraftFiles({
+  it('publishes the latest revision, not an earlier one, and never a file it dropped', async () => {
+    const first = await seedDraft([
+      { path: 'src/main.tsx', content: 'v1' },
+      { path: 'src/legacy.ts', content: 'export const dead = true' },
+    ])
+    await draftStore.writeRevision({
       chatId: CHAT_ID,
-      files: [{ path: 'src/main.tsx', content: 'broken' }],
+      projectKind: 'sandbox-lab',
+      files: [{ path: 'src/main.tsx', content: 'v2' }],
+      expectedPreviousRevisionId: first.revisionId,
     })
+    const tools = createGameTools({
+      chatId: CHAT_ID,
+      clerkUserId: USER_ID,
+      draftStore,
+    })
+
+    await tools.publishLearnLoopGame.execute({ title: 'Latest', kind: 'sandbox-lab' })
+
+    const bundled = bundleLearnLoopDraft.mock.calls.at(-1)?.[0] as {
+      revision: { files: Record<string, string> }
+    }
+    expect(bundled.revision.files).toEqual({ 'src/main.tsx': 'v2' })
+    // The archived sources match the bundled revision exactly.
+    expect(uploadTextObject).not.toHaveBeenCalledWith(
+      expect.objectContaining({ path: expect.stringContaining('src/legacy.ts') }),
+    )
+  })
+
+  it('refuses to publish when the chat has no draft revision', async () => {
+    const tools = createGameTools({
+      chatId: CHAT_ID,
+      clerkUserId: USER_ID,
+      draftStore,
+    })
+
+    await expect(
+      tools.publishLearnLoopGame.execute({ title: 'Nothing', kind: 'sandbox-lab' }),
+    ).rejects.toThrow(/no Learn Loop draft revision/)
+    expect(bundleLearnLoopDraft).not.toHaveBeenCalled()
+    expect(addGameVersion).not.toHaveBeenCalled()
+  })
+
+  it('refuses to publish a revision written for a different engine kind', async () => {
+    await seedDraft([{ path: 'src/main.tsx', content: 'main' }], 'experiment-lab')
+    const tools = createGameTools({
+      chatId: CHAT_ID,
+      clerkUserId: USER_ID,
+      draftStore,
+    })
+
+    await expect(
+      tools.publishLearnLoopGame.execute({ title: 'Mismatch', kind: 'sandbox-lab' }),
+    ).rejects.toThrow(/written as a experiment-lab project/)
+    expect(bundleLearnLoopDraft).not.toHaveBeenCalled()
+    expect(addGameVersion).not.toHaveBeenCalled()
+  })
+
+  it('returns a build error with snapshot metadata and does not publish final HTML', async () => {
+    await seedDraft([{ path: 'src/main.tsx', content: 'broken' }], 'experiment-lab')
     bundleLearnLoopDraft.mockRejectedValue(new Error('vite exploded'))
-    const tools = createGameTools({ chatId: CHAT_ID, clerkUserId: USER_ID })
+    const tools = createGameTools({
+      chatId: CHAT_ID,
+      clerkUserId: USER_ID,
+      draftStore,
+    })
 
     const result = await tools.publishLearnLoopGame.execute({
       title: 'Broken Lab',
@@ -221,7 +302,11 @@ describe('publishLearnLoopGame', () => {
 
   describe('tool boundary', () => {
     function parseInput(input: unknown) {
-      const tools = createGameTools({ chatId: CHAT_ID, clerkUserId: USER_ID })
+      const tools = createGameTools({
+        chatId: CHAT_ID,
+        clerkUserId: USER_ID,
+        draftStore,
+      })
       return tools.publishLearnLoopGame.inputSchema.safeParse(input)
     }
 

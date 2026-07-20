@@ -10,8 +10,9 @@ import {
   updateChatLatestHtml,
 } from '@/lib/db/queries'
 import { uploadGameHtml } from '@/lib/storage'
+import { getDefaultDraftRevisionStore } from './draft-revision-db-backend'
+import type { DraftRevisionStore } from './draft-revision-store'
 import { bundleLearnLoopDraft, formatLearnLoopBuildError } from './learn-loop-bundler'
-import { writeLearnLoopDraftFiles } from './learn-loop-draft-store'
 import { persistLearnLoopSourceDraft } from './learn-loop-source-persistence'
 import { PROJECT_KINDS, type ProjectKind } from './project-contract.mjs'
 import { createSkillTools } from './tools/skills/loadSkillTool'
@@ -19,16 +20,25 @@ import { createSkillTools } from './tools/skills/loadSkillTool'
 export function createGameTools({
   chatId,
   clerkUserId,
+  draftStore,
 }: {
   chatId: string
   clerkUserId: string
+  /** Injectable so a caller (or a test) can pin which revision store is used. */
+  draftStore?: DraftRevisionStore
 }) {
+  const resolveDraftStore = () => draftStore ?? getDefaultDraftRevisionStore()
   return {
     ...createSkillTools(),
     writeLearnLoopFiles: {
       description:
-        'Write or replace Learn Loop virtual project files for this chat. Use for src/, tests/, index.html, or README.md files before calling publishLearnLoopGame.',
+        'Write the complete Learn Loop virtual project for this chat as one new revision. Send every file the project needs — src/, tests/, index.html, README.md — because this replaces the whole project: any file you omit is deleted. Declare which engine kind the project is. Call this before publishLearnLoopGame.',
       inputSchema: z.object({
+        kind: z
+          .enum(PROJECT_KINDS)
+          .describe(
+            'sandbox-lab for a ChemQuest/SandboxLab game (src/content/missions.ts); experiment-lab for an ExperimentLab game (src/content/game.ts).',
+          ),
         files: z
           .array(
             z.object({
@@ -36,20 +46,35 @@ export function createGameTools({
                 .string()
                 .min(1)
                 .describe('Project-relative path such as src/content/missions.ts'),
-              content: z.string().describe('Complete file contents. Replaces prior content.'),
+              content: z.string().describe('Complete file contents.'),
             }),
           )
           .min(1)
-          .max(20),
+          .max(100),
       }),
       execute: async ({
+        kind,
         files,
       }: {
+        kind: ProjectKind
         files: Array<{ path: string; content: string }>
       }) => {
+        const store = resolveDraftStore()
+        // Read the head, then compare-and-set against it: a concurrent writer
+        // makes this fail loudly instead of silently discarding their work.
+        const latest = await store.getLatestRevision(chatId)
+        const revision = await store.writeRevision({
+          chatId,
+          projectKind: kind,
+          files,
+          expectedPreviousRevisionId: latest?.revisionId ?? null,
+        })
+
         return {
           ok: true,
-          files: writeLearnLoopDraftFiles({ chatId, files }),
+          revisionId: revision.revisionId,
+          contentHash: revision.contentHash,
+          files: revision.manifest.map(({ path, size }) => ({ path, size })),
         }
       },
     },
@@ -71,11 +96,28 @@ export function createGameTools({
           throw new Error('Chat not found')
         }
 
-        const snapshot = await persistLearnLoopSourceDraft({ chatId })
+        // Resolve the draft *once*. Persistence and bundling below are handed
+        // this same immutable revision, so what is archived, what is gated, and
+        // what is published cannot drift apart.
+        const revision = await resolveDraftStore().getLatestRevision(chatId)
+
+        if (!revision) {
+          throw new Error(
+            'Cannot publish: no Learn Loop draft revision exists for this chat. Call writeLearnLoopFiles first.',
+          )
+        }
+
+        if (revision.projectKind !== kind) {
+          throw new Error(
+            `Cannot publish: this draft was written as a ${revision.projectKind} project but publication declared ${kind}. Rewrite the project with writeLearnLoopFiles under the kind you mean to publish.`,
+          )
+        }
+
+        const snapshot = await persistLearnLoopSourceDraft({ revision })
         let html: string
 
         try {
-          html = await bundleLearnLoopDraft({ chatId, title, kind })
+          html = await bundleLearnLoopDraft({ revision, title })
         } catch (error) {
           return {
             ok: false,

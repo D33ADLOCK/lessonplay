@@ -157,11 +157,20 @@ export async function DELETE(
     return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
   }
 
-  // Enumerate before the cascade: an attachment's object key is keyed by
-  // uploader, not by chat, so once the row is gone nothing can say the object
-  // ever belonged to this chat. A failure to enumerate must not block the
-  // deletion itself — the reconciliation sweep still covers the chat-prefixed
-  // classes.
+  // Ownership first. Enumeration is a bucket LIST plus a database read, and
+  // doing it before the caller is known to own the chat lets any authenticated
+  // user drive that work against an arbitrary chat id.
+  const chat = await getChatMetadata({ id: chatId, clerkUserId: userId })
+
+  if (!chat) {
+    return NextResponse.json({ error: 'Chat not found' }, { status: 404 })
+  }
+
+  // Then enumerate, and only then cascade. The order is load-bearing: an
+  // attachment's object key is keyed by uploader, not by chat, so once the row
+  // is gone nothing can say the object ever belonged to this chat. A failure to
+  // enumerate must not block the deletion itself — the reconciliation sweep
+  // still covers the chat-prefixed classes.
   let inventory: Awaited<ReturnType<typeof enumerateChatStorage>> | null = null
 
   try {
@@ -173,6 +182,8 @@ export async function DELETE(
   const deleted = await deleteChat({ id: chatId, clerkUserId: userId })
 
   if (!deleted) {
+    // Lost a race with a concurrent delete; nothing was cascaded, so the
+    // enumerated inventory is discarded rather than acted on.
     return NextResponse.json({ error: 'Chat not found' }, { status: 404 })
   }
 

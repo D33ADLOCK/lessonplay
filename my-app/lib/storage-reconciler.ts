@@ -31,11 +31,18 @@
  *    {@link StorageCleanupJournal} with an attempt count, and a later
  *    {@link StorageReconciler.reconcile} pass retries it until the policy's
  *    attempt budget is spent.
- * 4. **The sweep is the backstop.** Reconciliation retries journalled
- *    failures, consumes the publication workflow's abandoned-attempt records
- *    (the keys a failed publish wrote and walked away from), and deletes
- *    prefix-attributable objects whose chat no longer exists — while leaving
- *    every object of a live chat untouched.
+ * 4. **The sweep is the backstop, and it is deliberately timid.**
+ *    Reconciliation retries journalled failures, consumes the publication
+ *    workflow's abandoned-attempt records (the keys a failed publish wrote and
+ *    walked away from), and deletes attributable objects whose chat no longer
+ *    exists — while leaving every object of a live chat untouched. Orphanhood
+ *    is *inferred*, so every inference is fenced: a key is only attributed to a
+ *    chat when it carries a chat-id-shaped segment (an allowlist, not a
+ *    denylist), the bucket is listed before liveness is read so the answer is
+ *    never older than the key it judges, no object younger than
+ *    `minimumObjectAgeMs` is ever deleted, an empty live-chat set aborts the
+ *    sweep instead of condemning the bucket, and one pass can never exceed
+ *    `maxSweepDeletionsPerPass` deletions.
  *
  * The module is storage- and database-agnostic: it owns the rules, a
  * {@link ReconcilerStorage} owns the bytes, a {@link StorageReconcilerCatalog}
@@ -83,15 +90,33 @@ type StorageClassPolicy = {
 }
 
 /**
- * Top-level key segments that are owned by a named class. A game HTML key is
- * `<chatId>/<id>.html`, so without this list any first segment would look like
- * a chat id.
+ * A chat id is a `uuid` (`chats.id`). Attribution is an **allowlist on that
+ * shape**, never "any first segment that is not a reserved word": the bucket may
+ * be shared with unrelated objects, or with another environment, and a denylist
+ * would hand all of them to the sweep. `marketing/landing.html` is simply not a
+ * chat's object, and nothing about it can make it one.
+ */
+const CHAT_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * Top-level key segments that are owned by a named class. Redundant now that
+ * attribution requires a uuid — no reserved segment can look like one — but kept
+ * as a cheap second barrier if the id shape ever widens.
  */
 const RESERVED_TOP_LEVEL_SEGMENTS = new Set(['attachments', 'learn-loop-sources'])
 
 const GAME_HTML_KEY = /^([^/]+)\/[^/]+\.html$/
 const SOURCE_SNAPSHOT_KEY = /^learn-loop-sources\/([^/]+)\//
 const ATTACHMENT_KEY = /^attachments\/[^/]+\/[^/]+\//
+
+function asChatId(candidate: string | undefined | null) {
+  if (!candidate || RESERVED_TOP_LEVEL_SEGMENTS.has(candidate)) {
+    return null
+  }
+
+  return CHAT_ID_PATTERN.test(candidate) ? candidate : null
+}
 
 /**
  * The one place the retention policy lives.
@@ -103,6 +128,12 @@ export type StorageRetentionPolicy = {
   classes: Record<StorageObjectClass, StorageClassPolicy>
   retainedKeyPatterns: RegExp[]
   maxDeleteAttempts: number
+  /** The key shape that may be attributed to a chat at all. */
+  chatIdPattern: RegExp
+  /** How long a newly written object is immune from the orphan sweep. */
+  minimumObjectAgeMs: number
+  /** The most inferred orphans one sweep may delete. */
+  maxSweepDeletionsPerPass: number
 }
 
 export const STORAGE_RETENTION_POLICY: StorageRetentionPolicy = {
@@ -114,14 +145,7 @@ export const STORAGE_RETENTION_POLICY: StorageRetentionPolicy = {
       sweep: {
         enabled: true,
         listPrefix: '',
-        chatIdFromKey: (objectKey: string) => {
-          const match = GAME_HTML_KEY.exec(objectKey)
-          const chatId = match?.[1]
-          if (!chatId || RESERVED_TOP_LEVEL_SEGMENTS.has(chatId)) {
-            return null
-          }
-          return chatId
-        },
+        chatIdFromKey: (objectKey: string) => asChatId(GAME_HTML_KEY.exec(objectKey)?.[1]),
       },
     },
     'source-snapshot': {
@@ -134,7 +158,8 @@ export const STORAGE_RETENTION_POLICY: StorageRetentionPolicy = {
       sweep: {
         enabled: true,
         listPrefix: 'learn-loop-sources/',
-        chatIdFromKey: (objectKey: string) => SOURCE_SNAPSHOT_KEY.exec(objectKey)?.[1] ?? null,
+        chatIdFromKey: (objectKey: string) =>
+          asChatId(SOURCE_SNAPSHOT_KEY.exec(objectKey)?.[1]),
       },
     },
     attachment: {
@@ -163,6 +188,26 @@ export const STORAGE_RETENTION_POLICY: StorageRetentionPolicy = {
    * retrying it. The record stays in the journal for inspection.
    */
   maxDeleteAttempts: 5,
+
+  chatIdPattern: CHAT_ID_PATTERN,
+
+  /**
+   * The orphan sweep's grace period. Listing the bucket takes minutes, so
+   * "this key has no live chat" is always a slightly stale claim: an object
+   * written after the walk passed its prefix, by a chat created after the walk
+   * began, would look exactly like an orphan. Refusing to delete anything
+   * recently written closes that window — a live publish is protected by its
+   * own freshness, and a genuine orphan is still swept by the next pass.
+   */
+  minimumObjectAgeMs: 6 * 60 * 60 * 1000,
+
+  /**
+   * Blast radius. Orphanhood is *inferred*, so a bad inference — a bug, a
+   * half-migrated database, a bucket shared with another environment — is a
+   * mass deletion. One pass can never exceed this, and hitting it is reported
+   * so an operator sees the anomaly instead of a silently emptied bucket.
+   */
+  maxSweepDeletionsPerPass: 500,
 }
 
 /** Is this object deliberately kept despite its chat being deleted? */
@@ -206,6 +251,13 @@ export type ScheduledStorageCleanup = {
   run(): Promise<StorageCleanupOutcome>
 }
 
+/** A key the abandoned-attempt sweep refused to touch, and why. */
+export type SkippedAbandonedObject = {
+  versionId: string
+  objectKey: string
+  reason: string
+}
+
 export type ReconciliationOutcome = {
   /** Journalled failures that this pass retried. */
   retried: StorageCleanupOutcome
@@ -214,13 +266,34 @@ export type ReconciliationOutcome = {
   failed: StorageCleanupFailure[]
   /** Abandoned publication attempts whose records were consumed and cleared. */
   sweptAbandonedVersionIds: string[]
+  /** Recorded abandoned keys that failed the ownership check. */
+  skippedAbandonedObjectKeys: SkippedAbandonedObject[]
   scannedKeys: number
   liveChatCount: number
+  /** True when the orphan sweep declined to run at all. */
+  sweepAborted: boolean
+  sweepAbortReason: string | null
+  /** Objects left alone only because they were younger than the grace period. */
+  skippedYoungObjects: number
+  /** True when the pass stopped at the policy ceiling with orphans remaining. */
+  deletionCapReached: boolean
+}
+
+/** One listed object, with the age the sweep's grace period is judged on. */
+export type ListedStorageObject = {
+  objectKey: string
+  /** Epoch milliseconds, or null when the store did not report it. */
+  lastModifiedMs: number | null
 }
 
 /** The object store, reduced to what cleanup needs. */
 export type ReconcilerStorage = {
-  listKeys(prefix: string): Promise<string[]>
+  /**
+   * Every object under `prefix`, with its last-modified time. The age is not
+   * cosmetic: it is what lets the sweep refuse to delete an object written
+   * during its own bucket walk.
+   */
+  listObjects(prefix: string): Promise<ListedStorageObject[]>
   /** Must be idempotent: deleting an absent key is a success. */
   deleteKey(objectKey: string): Promise<void>
 }
@@ -264,16 +337,28 @@ export type StorageCleanupJournal = {
     maxAttempts: number
     chatId?: string
   }): Promise<StorageCleanupTask[]>
+  /**
+   * Every key the journal tracks, regardless of attempt count and with no
+   * page limit. The sweep needs the *complete* set to exclude: a truncated one
+   * silently re-enqueues objects that already gave up retrying.
+   */
+  listAllPendingKeys(): Promise<string[]>
   /** The object is gone; forget the task. */
   settle(objectKey: string): Promise<void>
-  /** The object would not delete; increment its attempt count. */
-  recordFailure(objectKey: string, reason: string): Promise<void>
+  /**
+   * The object would not delete; increment its attempt count and return the
+   * new total, so what is reported is the object's real history rather than a
+   * guess made by the caller.
+   */
+  recordFailure(objectKey: string, reason: string): Promise<number>
 }
 
 export type StorageReconcilerDeps = {
   storage: ReconcilerStorage
   catalog: StorageReconcilerCatalog
   journal: StorageCleanupJournal
+  /** Clock seam, so object-age decisions are testable. */
+  now?: () => number
 }
 
 export type StorageReconciler = {
@@ -354,6 +439,7 @@ export function createStorageReconciler({
   storage,
   catalog,
   journal,
+  now = () => Date.now(),
 }: StorageReconcilerDeps): StorageReconciler {
   /**
    * Delete one object. Success and "was already gone" are the same outcome;
@@ -408,12 +494,12 @@ export function createStorageReconciler({
         ])
       }
 
-      await journal.recordFailure(object.objectKey, reason)
+      const attempts = await journal.recordFailure(object.objectKey, reason)
       failed.push({
         objectKey: object.objectKey,
         objectClass: object.objectClass,
         reason,
-        attempts: 1,
+        attempts,
       })
     }
 
@@ -424,9 +510,9 @@ export function createStorageReconciler({
     const objects: StorageObjectRef[] = []
 
     for (const prefixed of CHAT_PREFIX_CLASSES) {
-      const keys = await storage.listKeys(prefixed.chatPrefix(chatId))
-      for (const objectKey of keys) {
-        objects.push({ objectKey, objectClass: prefixed.objectClass })
+      const listed = await storage.listObjects(prefixed.chatPrefix(chatId))
+      for (const object of listed) {
+        objects.push({ objectKey: object.objectKey, objectClass: prefixed.objectClass })
       }
     }
 
@@ -481,12 +567,12 @@ export function createStorageReconciler({
       }
 
       const reason = result.reason ?? 'unknown storage error'
-      await journal.recordFailure(task.objectKey, reason)
+      const attempts = await journal.recordFailure(task.objectKey, reason)
       failed.push({
         objectKey: task.objectKey,
         objectClass: task.objectClass,
         reason,
-        attempts: task.attempts + 1,
+        attempts,
       })
     }
 
@@ -518,11 +604,12 @@ export function createStorageReconciler({
       return {
         chatId: inventory.chatId,
         objects: enqueued,
-        run: () =>
-          drainJournal({
-            chatId: inventory.chatId,
-            limit: Math.max(enqueued.length, 1),
-          }),
+        // Drain *exactly what was enqueued*, by key. Asking the journal for
+        // "the first N tasks of this chat" spends the budget on whatever
+        // happens to be oldest, so a chat with pre-existing queued failures
+        // would never see its just-deleted objects removed by this run. The
+        // keys are already in hand; there is nothing to look up.
+        run: () => removeBatch(inventory.chatId, enqueued, { alreadyEnqueued: true }),
       }
     },
 
@@ -539,15 +626,10 @@ export function createStorageReconciler({
       // Everything the journal already tracks, including tasks that have spent
       // their attempt budget. The later stages skip these keys so one object is
       // never attempted twice in a single pass, and so an object that has given
-      // up retrying is not resurrected by the sweep.
-      const journalledKeys = new Set(
-        (
-          await journal.listPending({
-            limit,
-            maxAttempts: Number.POSITIVE_INFINITY,
-          })
-        ).map((task) => task.objectKey),
-      )
+      // up retrying is not resurrected by the sweep. This set must be
+      // *complete*: a page-limited read would leave exhausted tasks outside it
+      // and the sweep would re-enqueue exactly the objects that gave up.
+      const journalledKeys = new Set(await journal.listAllPendingKeys())
 
       // 1. Retry what a previous pass could not delete.
       const retried = await drainJournal({ limit })
@@ -560,18 +642,36 @@ export function createStorageReconciler({
       //    place rather than tracked twice.
       const abandonedRecords = await catalog.listAbandonedPublicationObjects({ limit })
       const sweptAbandonedVersionIds: string[] = []
+      const skippedAbandonedObjectKeys: SkippedAbandonedObject[] = []
 
       for (const record of abandonedRecords) {
-        const outcome = await removeBatch(
-          record.chatId,
-          record.objectKeys
-            .filter((objectKey) => !journalledKeys.has(objectKey))
-            .map((objectKey) => ({
+        const owned: StorageObjectRef[] = []
+
+        for (const objectKey of record.objectKeys) {
+          // The column is written by the publication workflow, but nothing
+          // structural stops a future writer from putting someone else's key
+          // there. Without this check the column is an arbitrary-delete
+          // primitive; with it, a record can only ever delete its own chat's
+          // objects.
+          const classified = classifyObjectKey(objectKey)
+
+          if (!classified || classified.chatId !== record.chatId) {
+            skippedAbandonedObjectKeys.push({
+              versionId: record.versionId,
               objectKey,
-              objectClass: 'abandoned-publication' as const,
-            })),
-          { alreadyEnqueued: false },
-        )
+              reason: `key does not belong to chat ${record.chatId}`,
+            })
+            continue
+          }
+
+          if (journalledKeys.has(objectKey)) {
+            continue
+          }
+
+          owned.push({ objectKey, objectClass: 'abandoned-publication' as const })
+        }
+
+        const outcome = await removeBatch(record.chatId, owned, { alreadyEnqueued: false })
 
         deleted.push(...outcome.deleted)
         failed.push(...outcome.failed)
@@ -582,46 +682,97 @@ export function createStorageReconciler({
 
       // 3. Sweep objects whose chat no longer exists. Only classes whose key
       //    encodes the chat id take part; an unattributable key is left alone.
-      const liveChatIds = new Set(await catalog.listLiveChatIds())
+      //
+      //    Order matters for safety. The bucket is listed FIRST and the live
+      //    chat set is read AFTER, so the liveness answer is never older than
+      //    the key it judges. Reading liveness first loses the race the other
+      //    way: a chat created after that snapshot, whose objects the walk
+      //    reaches afterwards, looks orphaned and gets deleted out from under a
+      //    live user. With this order the same race merely misses a genuine
+      //    orphan, which the next pass picks up.
       const scanned = new Set<string>()
-      const orphans: StorageObjectRef[] = []
+      const candidates: Array<StorageObjectRef & { chatId: string; ageKnownMs: number | null }> =
+        []
 
       for (const sweepable of SWEEPABLE_CLASSES) {
-        const keys = await storage.listKeys(sweepable.listPrefix)
+        const listed = await storage.listObjects(sweepable.listPrefix)
 
-        for (const objectKey of keys) {
-          if (scanned.has(objectKey)) {
+        for (const object of listed) {
+          if (scanned.has(object.objectKey)) {
             continue
           }
 
-          const chatId = sweepable.chatIdFromKey(objectKey)
+          const chatId = sweepable.chatIdFromKey(object.objectKey)
           if (!chatId) {
             continue
           }
 
-          scanned.add(objectKey)
+          scanned.add(object.objectKey)
 
           // Already owned by the journal; the retry path handles it.
-          if (journalledKeys.has(objectKey)) {
+          if (journalledKeys.has(object.objectKey)) {
             continue
           }
 
-          if (liveChatIds.has(chatId)) {
-            continue
-          }
-
-          orphans.push({ objectKey, objectClass: sweepable.objectClass })
+          candidates.push({
+            objectKey: object.objectKey,
+            objectClass: sweepable.objectClass,
+            chatId,
+            ageKnownMs: object.lastModifiedMs,
+          })
         }
       }
 
-      for (const orphan of orphans) {
-        const outcome = await removeBatch(
-          classifyObjectKey(orphan.objectKey)?.chatId ?? null,
-          [orphan],
-          { alreadyEnqueued: false },
-        )
-        deleted.push(...outcome.deleted)
-        failed.push(...outcome.failed)
+      const liveChatIds = new Set(await catalog.listLiveChatIds())
+
+      // An empty live set is overwhelmingly more likely to be a misconfigured
+      // `POSTGRES_URL`, a replica mid-migration, or a pooler fault than it is
+      // to mean "every object in the bucket is garbage". Refuse to infer
+      // anything from it. Stages 1 and 2 above are unaffected: their work is
+      // explicitly recorded, not inferred, so an install whose last chat was
+      // just deleted still finishes that deletion.
+      const sweepAbortReason =
+        liveChatIds.size === 0
+          ? 'no live chats reported; refusing to treat the whole bucket as orphaned'
+          : null
+
+      let skippedYoungObjects = 0
+      let deletionCapReached = false
+
+      if (!sweepAbortReason) {
+        const cutoff = now() - STORAGE_RETENTION_POLICY.minimumObjectAgeMs
+        const orphans: StorageObjectRef[] = []
+
+        for (const candidate of candidates) {
+          if (liveChatIds.has(candidate.chatId)) {
+            continue
+          }
+
+          // Unknown age counts as young: the sweep only ever deletes what it
+          // can positively show is old.
+          if (candidate.ageKnownMs === null || candidate.ageKnownMs > cutoff) {
+            skippedYoungObjects += 1
+            continue
+          }
+
+          orphans.push({
+            objectKey: candidate.objectKey,
+            objectClass: candidate.objectClass,
+          })
+        }
+
+        const cap = STORAGE_RETENTION_POLICY.maxSweepDeletionsPerPass
+        deletionCapReached = orphans.length > cap
+
+        for (const orphan of orphans.slice(0, cap)) {
+          const outcome = await removeBatch(
+            classifyObjectKey(orphan.objectKey)?.chatId ?? null,
+            [orphan],
+            { alreadyEnqueued: false },
+          )
+          deleted.push(...outcome.deleted)
+          failed.push(...outcome.failed)
+        }
       }
 
       return {
@@ -629,8 +780,13 @@ export function createStorageReconciler({
         deleted,
         failed,
         sweptAbandonedVersionIds,
+        skippedAbandonedObjectKeys,
         scannedKeys: scanned.size,
         liveChatCount: liveChatIds.size,
+        sweepAborted: sweepAbortReason !== null,
+        sweepAbortReason,
+        skippedYoungObjects,
+        deletionCapReached,
       }
     },
   }

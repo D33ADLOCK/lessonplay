@@ -23,7 +23,7 @@ import {
   createDatabaseStorageCleanupJournal,
   createDatabaseStorageReconcilerCatalog,
 } from '@/lib/db/storage-cleanup'
-import { deleteObject, listObjectKeys } from '@/lib/storage'
+import { deleteObject, listObjects } from '@/lib/storage'
 import {
   createStorageReconciler,
   type ChatStorageInventory,
@@ -32,7 +32,7 @@ import {
 } from '@/lib/storage-reconciler'
 
 const objectStorage: ReconcilerStorage = {
-  listKeys: (prefix) => listObjectKeys(prefix),
+  listObjects: (prefix) => listObjects(prefix),
   deleteKey: (objectKey) => deleteObject(objectKey),
 }
 

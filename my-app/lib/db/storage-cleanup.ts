@@ -85,6 +85,17 @@ export function createDatabaseStorageCleanupJournal(): StorageCleanupJournal {
       }));
     },
 
+    async listAllPendingKeys() {
+      // Deliberately unpaged and column-only: the sweep's exclusion set has to
+      // be complete, and a truncated one silently re-attempts objects that
+      // already exhausted their attempt budget.
+      const rows = await requireDb()
+        .select({ objectKey: storage_cleanup_tasks.object_key })
+        .from(storage_cleanup_tasks);
+
+      return rows.map((row) => row.objectKey);
+    },
+
     async settle(objectKey) {
       await requireDb()
         .delete(storage_cleanup_tasks)
@@ -92,13 +103,18 @@ export function createDatabaseStorageCleanupJournal(): StorageCleanupJournal {
     },
 
     async recordFailure(objectKey, reason) {
-      await requireDb()
+      // Return the stored total rather than letting the caller assume one, so
+      // a reported attempt count is the object's real history.
+      const [updated] = await requireDb()
         .update(storage_cleanup_tasks)
         .set({
           attempts: sql`${storage_cleanup_tasks.attempts} + 1`,
           last_error: reason,
         })
-        .where(eq(storage_cleanup_tasks.object_key, objectKey));
+        .where(eq(storage_cleanup_tasks.object_key, objectKey))
+        .returning({ attempts: storage_cleanup_tasks.attempts });
+
+      return updated?.attempts ?? 0;
     },
   };
 }

@@ -183,13 +183,23 @@ export async function uploadTextObject({
   return { url: getPublicUrl(path), path };
 }
 
+export type ListedObject = {
+  objectKey: string;
+  /** Epoch milliseconds, or null when the store did not report a time. */
+  lastModifiedMs: number | null;
+};
+
 /**
- * Every key under `prefix`, following pagination to the end so a caller that
+ * Every object under `prefix`, following pagination to the end so a caller that
  * enumerates a chat's objects gets all of them, not just the first page.
+ *
+ * `LastModified` is carried through rather than discarded: the reconciliation
+ * sweep's grace period — the thing that stops a mid-sweep publish from being
+ * mistaken for an orphan — is decided entirely on an object's age.
  */
-export async function listObjectKeys(prefix: string): Promise<string[]> {
+export async function listObjects(prefix: string): Promise<ListedObject[]> {
   const s3 = getS3Client();
-  const keys: string[] = [];
+  const objects: ListedObject[] = [];
   let continuationToken: string | undefined;
 
   do {
@@ -203,7 +213,12 @@ export async function listObjectKeys(prefix: string): Promise<string[]> {
 
     for (const object of result.Contents ?? []) {
       if (object.Key) {
-        keys.push(object.Key);
+        objects.push({
+          objectKey: object.Key,
+          lastModifiedMs: object.LastModified
+            ? object.LastModified.getTime()
+            : null,
+        });
       }
     }
 
@@ -212,7 +227,7 @@ export async function listObjectKeys(prefix: string): Promise<string[]> {
       : undefined;
   } while (continuationToken);
 
-  return keys;
+  return objects;
 }
 
 /**

@@ -13,6 +13,7 @@ import { uploadGameHtml } from '@/lib/storage'
 import { bundleLearnLoopDraft, formatLearnLoopBuildError } from './learn-loop-bundler'
 import { writeLearnLoopDraftFiles } from './learn-loop-draft-store'
 import { persistLearnLoopSourceDraft } from './learn-loop-source-persistence'
+import { PROJECT_KINDS, type ProjectKind } from './project-contract.mjs'
 import { createSkillTools } from './tools/skills/loadSkillTool'
 
 export function createGameTools({
@@ -54,11 +55,16 @@ export function createGameTools({
     },
     publishLearnLoopGame: {
       description:
-        'Bundle and publish the current Learn Loop virtual project. Call exactly once after writeLearnLoopFiles has saved the complete source files.',
+        'Bundle and publish the current Learn Loop virtual project. Call exactly once after writeLearnLoopFiles has saved the complete source files. You must declare which engine the project is: kind "sandbox-lab" for a ChemQuest / SandboxLab game (content in src/content/missions.ts) or "experiment-lab" for an ExperimentLab discovery game (content in src/content/game.ts). Publication is refused unless that file loads and its game data passes the matching validator.',
       inputSchema: z.object({
         title: z.string().min(1).max(255),
+        kind: z
+          .enum(PROJECT_KINDS)
+          .describe(
+            'sandbox-lab for a ChemQuest/SandboxLab game (src/content/missions.ts); experiment-lab for an ExperimentLab game (src/content/game.ts).',
+          ),
       }),
-      execute: async ({ title }: { title: string }) => {
+      execute: async ({ title, kind }: { title: string; kind: ProjectKind }) => {
         const chat = await getChatMetadata({ id: chatId, clerkUserId })
 
         if (!chat) {
@@ -69,7 +75,7 @@ export function createGameTools({
         let html: string
 
         try {
-          html = await bundleLearnLoopDraft({ chatId, title })
+          html = await bundleLearnLoopDraft({ chatId, title, kind })
         } catch (error) {
           return {
             ok: false,

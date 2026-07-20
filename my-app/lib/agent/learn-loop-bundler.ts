@@ -8,12 +8,22 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 
 import { getLearnLoopDraftFileMap } from './learn-loop-draft-store'
+import {
+  resolveProjectContract,
+  type ProjectKind,
+  type PublishRejectionReason,
+} from './project-contract.mjs'
 
 const execFileAsync = promisify(execFile)
 
 type BundleLearnLoopDraftInput = {
   chatId: string
   title: string
+  /**
+   * Which engine this project is. Declared, never inferred: the gate proves
+   * this kind's canonical entry is valid or refuses to publish.
+   */
+  kind: ProjectKind
   tempParentDir?: string
 }
 
@@ -28,30 +38,63 @@ type WorkerResult = {
   error?: string
 }
 
-type SolvabilityWorkerResult = {
+type PublishGateWorkerResult = {
   ok: boolean
+  reason?: PublishRejectionReason
+  kind?: ProjectKind
   errors?: string[]
-  missionCount?: number
+  gameCount?: number
   fatal?: boolean
 }
 
+/** One headline per named rejection reason, written for the agent to act on. */
+const REJECTION_HEADLINES: Record<PublishRejectionReason, string> = {
+  'unknown-kind':
+    'This game was not published: the declared game kind is not one this studio can build.',
+  'entry-missing':
+    'This game was not published: its canonical content file was never written.',
+  'entry-load-failed':
+    'This game was not published: its content file could not be loaded, so nothing could be checked.',
+  'missing-export':
+    'This game was not published: its content file exported no game data.',
+  'cross-kind':
+    'This game was not published: the declared kind and the authored data are for different engines.',
+  'validator-unavailable':
+    'This game was not published: the validator for this kind is unavailable, so validity could not be proven.',
+  'validator-failed':
+    'This game cannot be completed by a player and was not published.',
+}
+
+const REJECTION_NEXT_STEP: Record<PublishRejectionReason, string> = {
+  'unknown-kind': 'Publish with a supported kind.',
+  'entry-missing': 'Write the entry file with writeLearnLoopFiles, then retry:',
+  'entry-load-failed': 'Fix the error below, then retry:',
+  'missing-export': 'Export the game data from the entry file, then retry:',
+  'cross-kind': 'Publish with the matching kind, or rewrite the entry:',
+  'validator-unavailable': 'Report this — it is a platform problem, not a game problem:',
+  'validator-failed':
+    'Fix the game so every stage and the correct conclusion are reachable:',
+}
+
 /**
- * Thrown when the deterministic solvability gate rejects a draft. Carries the
- * named, per-mission errors so the publish path can surface them to the agent.
+ * Thrown when the fail-closed publish gate refuses a draft. Carries the named
+ * reason plus the specific errors so the agent can fix one concrete problem.
  */
 export class LearnLoopSolvabilityError extends Error {
   readonly errors: string[]
+  readonly reason: PublishRejectionReason
 
-  constructor(errors: string[]) {
+  constructor(errors: string[], reason: PublishRejectionReason = 'validator-failed') {
     super(
       [
-        'This game cannot be completed by a player and was not published.',
-        'Fix the mission so every stage and the correct conclusion are reachable:',
+        REJECTION_HEADLINES[reason] ?? REJECTION_HEADLINES['validator-failed'],
+        REJECTION_NEXT_STEP[reason] ?? REJECTION_NEXT_STEP['validator-failed'],
         ...errors.map((error) => `- ${error}`),
       ].join('\n'),
     )
     this.name = 'LearnLoopSolvabilityError'
     this.errors = errors
+    this.reason = reason
   }
 }
 
@@ -209,43 +252,45 @@ async function runViteBundleWorker({
 
 function parseSolvabilityWorkerStdout(
   stdout: string,
-): SolvabilityWorkerResult {
+): PublishGateWorkerResult {
   const trimmed = stdout.trim()
   if (!trimmed) {
     return {
       ok: false,
       fatal: true,
-      errors: ['Learn Loop solvability worker produced no output'],
+      errors: ['Learn Loop publish gate produced no output'],
     }
   }
   try {
-    return JSON.parse(trimmed) as SolvabilityWorkerResult
+    return JSON.parse(trimmed) as PublishGateWorkerResult
   } catch {
     return {
       ok: false,
       fatal: true,
-      errors: ['Learn Loop solvability worker produced unparseable output'],
+      errors: ['Learn Loop publish gate produced unparseable output'],
     }
   }
 }
 
-async function runLearnLoopSolvabilityGate({
+async function runLearnLoopPublishGate({
   appRoot,
   workspaceRoot,
   tempDir,
+  kind,
 }: {
   appRoot: string
   workspaceRoot: string
   tempDir: string
+  kind: ProjectKind
 }) {
   const workerPath = path.join(appRoot, 'lib', 'agent', 'learn-loop-solvability-worker.mjs')
 
-  let result: SolvabilityWorkerResult
+  let result: PublishGateWorkerResult
 
   try {
     const { stdout } = await execFileAsync(
       process.execPath,
-      [workerPath, JSON.stringify({ appRoot, workspaceRoot, tempDir })],
+      [workerPath, JSON.stringify({ appRoot, workspaceRoot, tempDir, kind })],
       { cwd: appRoot, maxBuffer: 1024 * 1024 },
     )
     result = parseSolvabilityWorkerStdout(stdout)
@@ -261,7 +306,7 @@ async function runLearnLoopSolvabilityGate({
             errors: [
               String(execError.stderr ?? '').trim() ||
                 execError.message ||
-                'Learn Loop solvability worker failed before producing JSON',
+                'Learn Loop publish gate failed before producing JSON',
             ],
           }
     } else {
@@ -273,16 +318,19 @@ async function runLearnLoopSolvabilityGate({
     }
   }
 
-  if (result.ok) {
+  // The default is "not publishable": anything other than an explicit ok is a
+  // refusal, including output we could not read.
+  if (result.ok === true) {
     return
   }
 
   throw new LearnLoopSolvabilityError(
     result.errors ?? [
       result.fatal
-        ? 'Learn Loop solvability gate failed before it could validate the draft'
-        : 'Mission is not solvable',
+        ? 'Learn Loop publish gate failed before it could validate the draft'
+        : 'This game is not publishable',
     ],
+    result.reason ?? 'entry-load-failed',
   )
 }
 
@@ -316,8 +364,13 @@ export function formatLearnLoopBuildError(error: unknown) {
 export async function bundleLearnLoopDraft({
   chatId,
   title,
+  kind,
   tempParentDir = os.tmpdir(),
 }: BundleLearnLoopDraftInput) {
+  // Resolving the contract up front means an unbuildable kind fails before any
+  // temp project is written, not deep inside the worker.
+  resolveProjectContract(kind)
+
   const fileMap = getLearnLoopDraftFileMap(chatId)
 
   if (Object.keys(fileMap).length === 0) {
@@ -333,7 +386,7 @@ export async function bundleLearnLoopDraft({
   try {
     await writeDraftToTempProject({ tempDir, title, fileMap })
 
-    await runLearnLoopSolvabilityGate({ appRoot, workspaceRoot, tempDir })
+    await runLearnLoopPublishGate({ appRoot, workspaceRoot, tempDir, kind })
 
     await runViteBundleWorker({
       appRoot,

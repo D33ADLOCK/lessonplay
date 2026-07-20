@@ -146,7 +146,10 @@ describe('publishLearnLoopGame', () => {
     })
     const tools = createGameTools({ chatId: CHAT_ID, clerkUserId: USER_ID })
 
-    const result = await tools.publishLearnLoopGame.execute({ title: 'Learn Loop Lab' })
+    const result = await tools.publishLearnLoopGame.execute({
+      title: 'Learn Loop Lab',
+      kind: 'sandbox-lab',
+    })
 
     expect(uploadTextObject).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -156,9 +159,11 @@ describe('publishLearnLoopGame', () => {
         body: 'main',
       }),
     )
+    // The declared kind threads through to the gate; it is never inferred.
     expect(bundleLearnLoopDraft).toHaveBeenCalledWith({
       chatId: CHAT_ID,
       title: 'Learn Loop Lab',
+      kind: 'sandbox-lab',
     })
     expect(addGameVersion).toHaveBeenCalledWith({
       chatId: CHAT_ID,
@@ -199,7 +204,10 @@ describe('publishLearnLoopGame', () => {
     bundleLearnLoopDraft.mockRejectedValue(new Error('vite exploded'))
     const tools = createGameTools({ chatId: CHAT_ID, clerkUserId: USER_ID })
 
-    const result = await tools.publishLearnLoopGame.execute({ title: 'Broken Lab' })
+    const result = await tools.publishLearnLoopGame.execute({
+      title: 'Broken Lab',
+      kind: 'experiment-lab',
+    })
 
     expect(result).toMatchObject({
       ok: false,
@@ -209,5 +217,29 @@ describe('publishLearnLoopGame', () => {
     expect(addGameVersion).not.toHaveBeenCalled()
     expect(uploadGameHtml).not.toHaveBeenCalled()
     expect(setGameVersionDemoUrl).not.toHaveBeenCalled()
+  })
+
+  describe('tool boundary', () => {
+    function parseInput(input: unknown) {
+      const tools = createGameTools({ chatId: CHAT_ID, clerkUserId: USER_ID })
+      return tools.publishLearnLoopGame.inputSchema.safeParse(input)
+    }
+
+    it('refuses to start without a declared kind', () => {
+      const result = parseInput({ title: 'No Kind Lab' })
+
+      expect(result.success).toBe(false)
+    })
+
+    it('refuses a kind the studio cannot build', () => {
+      const result = parseInput({ title: 'Arcade Lab', kind: 'arcade' })
+
+      expect(result.success).toBe(false)
+    })
+
+    it('accepts each supported kind', () => {
+      expect(parseInput({ title: 'A', kind: 'sandbox-lab' }).success).toBe(true)
+      expect(parseInput({ title: 'A', kind: 'experiment-lab' }).success).toBe(true)
+    })
   })
 })

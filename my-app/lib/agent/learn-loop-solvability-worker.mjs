@@ -1,21 +1,43 @@
-import { readdir } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 
+import { resolveProjectContract } from './project-contract.mjs'
+
 /**
- * Build-time solvability gate worker.
+ * Build-time publish gate worker — fail-closed.
  *
  * Runs in a child process (mirrors learn-loop-bundler-worker.mjs) so it can use
- * the app's Vite + the workspace `@learn-loop/core` source. It SSR-loads the
- * draft's data modules (the `.ts` files under `src/`, which hold the authored
- * mission data; `.tsx` component files are skipped because they touch the DOM),
- * finds every exported value shaped like a `SandboxLabMission`, and runs the
- * combined `validateSandboxLabMission` (structural + deterministic solver) on
- * each. It returns the merged, named errors so an unsolvable mission can fail
- * publish before any version or artifact is produced.
+ * the app's Vite plus the workspace `@learn-loop/core` source.
+ *
+ * The caller declares the project `kind`. This worker resolves that kind's
+ * `ProjectContract` and then *proves* the draft is publishable:
+ *
+ *   1. the contract's one canonical entry file exists,
+ *   2. it SSR-loads with no error swallowing (a load failure is fatal),
+ *   3. it does not hold the opposite engine's data,
+ *   4. it exports at least one value of the expected shape,
+ *   5. every game it exports passes that kind's validator (which for
+ *      SandboxLab includes the deterministic winnability solver).
+ *
+ * Anything short of that is a named rejection. Non-entry modules are still
+ * scanned best-effort for extra content of the same kind, so a DOM-only helper
+ * that cannot load server-side never fails an otherwise valid build.
  */
 
-async function collectDataModules(srcDir) {
+const ENTRY_EXTENSION_CANDIDATES = ['', '.ts', '.tsx']
+
+async function fileExists(filePath) {
+  try {
+    const stats = await stat(filePath)
+    return stats.isFile()
+  } catch {
+    return false
+  }
+}
+
+/** Best-effort sweep for additional data modules outside the canonical entry. */
+async function collectSecondaryDataModules(srcDir, entryAbsolutePath) {
   const modules = []
 
   async function walk(currentDir) {
@@ -33,7 +55,11 @@ async function collectDataModules(srcDir) {
       const entryPath = path.join(currentDir, entry.name)
       if (entry.isDirectory()) {
         await walk(entryPath)
-      } else if (entry.isFile() && entry.name.endsWith('.ts')) {
+      } else if (
+        entry.isFile() &&
+        entry.name.endsWith('.ts') &&
+        entryPath !== entryAbsolutePath
+      ) {
         modules.push(entryPath)
       }
     }
@@ -41,45 +67,6 @@ async function collectDataModules(srcDir) {
 
   await walk(srcDir)
   return modules.sort()
-}
-
-function isMissionShaped(value) {
-  if (!value || typeof value !== 'object') {
-    return false
-  }
-  const scenario = value.scenario
-  const presentation = value.presentation
-  return (
-    !!scenario &&
-    typeof scenario === 'object' &&
-    !!presentation &&
-    typeof presentation === 'object' &&
-    Array.isArray(presentation.stages) &&
-    Array.isArray(presentation.conclusions) &&
-    Array.isArray(presentation.interactions)
-  )
-}
-
-/**
- * An ExperimentLab `ExperimentGame`: a rule-driven discovery game gated by
- * `validateExperimentMission` rather than the SandboxLab solver. Shaped as
- * `{ definition: { samples, tools, ruleSet }, categories[], levels[] }`.
- */
-function isExperimentGameShaped(value) {
-  if (!value || typeof value !== 'object') {
-    return false
-  }
-  const definition = value.definition
-  return (
-    !!definition &&
-    typeof definition === 'object' &&
-    Array.isArray(definition.samples) &&
-    Array.isArray(definition.tools) &&
-    !!definition.ruleSet &&
-    typeof definition.ruleSet === 'object' &&
-    Array.isArray(value.categories) &&
-    Array.isArray(value.levels)
-  )
 }
 
 function collectShaped(moduleNamespace, predicate) {
@@ -98,25 +85,25 @@ function collectShaped(moduleNamespace, predicate) {
   return found
 }
 
-function missionLabel(mission, fallbackIndex) {
-  return (
-    mission?.scenario?.id ??
-    mission?.presentation?.scenarioId ??
-    `mission-${fallbackIndex + 1}`
-  )
-}
-
-function experimentGameLabel(game, fallbackIndex) {
-  return game?.id ?? game?.title ?? `experiment-${fallbackIndex + 1}`
+/**
+ * @param {string} reason
+ * @param {string[]} errors
+ * @param {string} kind
+ */
+function rejection(reason, errors, kind) {
+  return { ok: false, reason, kind, gameCount: 0, errors }
 }
 
 async function main() {
   const input = JSON.parse(process.argv[2] ?? '{}')
-  const { appRoot, workspaceRoot, tempDir } = input
+  const { appRoot, workspaceRoot, tempDir, kind } = input
 
   if (!appRoot || !workspaceRoot || !tempDir) {
-    throw new Error('Missing required Learn Loop solvability worker input')
+    throw new Error('Missing required Learn Loop publish gate worker input')
   }
+
+  // Refused here as well as at the tool boundary: no caller reaches a default.
+  const contract = resolveProjectContract(kind)
 
   const learnLoopCoreRoot = path.join(workspaceRoot, 'packages', 'learn-loop-core')
   const learnLoopTemplateRoot = path.join(workspaceRoot, 'packages', 'learn-loop-template')
@@ -177,71 +164,124 @@ async function main() {
     const core = await server.ssrLoadModule(
       path.join(learnLoopCoreRoot, 'src', 'index.ts'),
     )
-    const validateSandboxLabMission = core.validateSandboxLabMission
-    if (typeof validateSandboxLabMission !== 'function') {
-      throw new Error('validateSandboxLabMission is not exported from @learn-loop/core')
+
+    let validate
+    try {
+      validate = contract.selectValidator(core)
+    } catch (error) {
+      return rejection(
+        'validator-unavailable',
+        [error instanceof Error ? error.message : String(error)],
+        contract.kind,
+      )
     }
-    const validateExperimentMission = core.validateExperimentMission
 
-    const dataModules = await collectDataModules(path.join(tempDir, 'src'))
-    const missions = []
-    const experimentGames = []
-    const seen = new Set()
+    // 1. The one canonical entry must exist.
+    const entryAbsolutePath = path.join(tempDir, contract.entryPath)
+    let resolvedEntry
+    for (const extension of ENTRY_EXTENSION_CANDIDATES) {
+      const candidate = `${entryAbsolutePath}${extension}`
+      if (await fileExists(candidate)) {
+        resolvedEntry = candidate
+        break
+      }
+    }
 
-    for (const modulePath of dataModules) {
+    if (!resolvedEntry) {
+      return rejection(
+        'entry-missing',
+        [
+          `A ${contract.kindLabel} game must define its content in "${contract.entryPath}", but that file was not written.`,
+        ],
+        contract.kind,
+      )
+    }
+
+    // 2. It must load. A failure here is fatal, never skipped.
+    let entryNamespace
+    try {
+      entryNamespace = await server.ssrLoadModule(resolvedEntry)
+    } catch (error) {
+      return rejection(
+        'entry-load-failed',
+        [
+          `The entry file "${contract.entryPath}" could not be loaded: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        ],
+        contract.kind,
+      )
+    }
+
+    // 3. It must not hold the other engine's data.
+    const crossKind = collectShaped(entryNamespace, contract.matchesOppositeShape)
+    if (crossKind.length > 0) {
+      return rejection(
+        'cross-kind',
+        [
+          `"${contract.entryPath}" was published as kind "${contract.kind}" (${contract.kindLabel}), but it exports "${contract.oppositeKind}" data. Publish it as "${contract.oppositeKind}", or rewrite the entry for this engine.`,
+        ],
+        contract.kind,
+      )
+    }
+
+    // 4. It must export the expected shape at least once.
+    const games = collectShaped(entryNamespace, contract.matchesShape)
+    if (games.length === 0) {
+      return rejection(
+        'missing-export',
+        [
+          `"${contract.entryPath}" did not export ${contract.expectedExport}. Nothing was validated, so nothing can be published.`,
+        ],
+        contract.kind,
+      )
+    }
+
+    // Extra content elsewhere is a bonus, not a requirement: modules that cannot
+    // evaluate server-side (DOM-only helpers) are skipped, as before.
+    const secondaryModules = await collectSecondaryDataModules(
+      path.join(tempDir, 'src'),
+      resolvedEntry,
+    )
+    const seen = new Set(games)
+    for (const modulePath of secondaryModules) {
       let namespace
       try {
         namespace = await server.ssrLoadModule(modulePath)
       } catch {
-        // A module that fails to evaluate server-side (e.g. it imports a DOM-only
-        // helper) is left for the bundler/build to surface; it is not a mission.
         continue
       }
-      for (const mission of collectShaped(namespace, isMissionShaped)) {
-        if (!seen.has(mission)) {
-          seen.add(mission)
-          missions.push(mission)
-        }
-      }
-      for (const game of collectShaped(namespace, isExperimentGameShaped)) {
+      for (const game of collectShaped(namespace, contract.matchesShape)) {
         if (!seen.has(game)) {
           seen.add(game)
-          experimentGames.push(game)
+          games.push(game)
         }
       }
     }
 
+    // 5. Every game must pass this kind's validator.
     const errors = []
-    missions.forEach((mission, index) => {
-      const result = validateSandboxLabMission(mission)
+    games.forEach((game, index) => {
+      const result = validate(game)
       if (!result.ok) {
-        const label = missionLabel(mission, index)
+        const label = contract.labelFor(game, index)
         for (const error of result.errors) {
-          errors.push(`Mission "${label}": ${error}`)
+          errors.push(`${contract.noun} "${label}": ${error}`)
         }
       }
     })
-    if (experimentGames.length > 0 && typeof validateExperimentMission !== 'function') {
-      errors.push(
-        'ExperimentLab game found, but validateExperimentMission is not exported from @learn-loop/core',
-      )
-    } else {
-      experimentGames.forEach((game, index) => {
-        const result = validateExperimentMission(game)
-        if (!result.ok) {
-          const label = experimentGameLabel(game, index)
-          for (const error of result.errors) {
-            errors.push(`Experiment "${label}": ${error}`)
-          }
-        }
-      })
+
+    if (errors.length > 0) {
+      return {
+        ok: false,
+        reason: 'validator-failed',
+        kind: contract.kind,
+        gameCount: games.length,
+        errors,
+      }
     }
 
-    return {
-      ok: errors.length === 0,
-      missionCount: missions.length + experimentGames.length,
-      errors,
-    }
+    return { ok: true, kind: contract.kind, gameCount: games.length, errors: [] }
   } finally {
     await server.close()
   }
@@ -255,6 +295,7 @@ main()
     process.stdout.write(
       JSON.stringify({
         ok: false,
+        reason: error?.reason ?? 'entry-load-failed',
         errors: [error instanceof Error ? error.message : String(error)],
         fatal: true,
       }),

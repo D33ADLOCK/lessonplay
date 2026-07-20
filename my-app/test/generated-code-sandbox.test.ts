@@ -1,7 +1,10 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import { sealGateEnvelope } from '@/lib/agent/gate-channel.mjs'
 
 import {
   GENERATED_CODE_SANDBOX_LIMITS,
@@ -19,6 +22,15 @@ import { experimentLabDraftFiles, draftRevision } from './fixtures/learn-loop-dr
 
 const CHAT_ID = 'chat-sandbox'
 const SCRIPT_DIR = path.join(__dirname, 'fixtures', 'sandbox')
+
+/** Minimal ExperimentGame-shaped data for a fake extraction report. */
+const FAKE_EXPERIMENT_GAME = {
+  id: 'faked',
+  title: 'Faked',
+  definition: { samples: [], tools: [], ruleSet: {} },
+  categories: [],
+  levels: [],
+}
 
 let tempParentDir: string
 
@@ -70,8 +82,11 @@ describe('generated-code sandbox adapter contract', () => {
     })
 
     expect(html).toContain('<title>Boundary Check</title>')
+    // The gate is deliberately two executions: the draft is *evaluated* in the
+    // first and *judged* in the second, which never loads a generated module.
     expect(calls.map((call) => path.basename(call.entry))).toEqual([
-      'learn-loop-solvability-worker.mjs',
+      'learn-loop-extract-worker.mjs',
+      'learn-loop-judge-worker.mjs',
       'learn-loop-bundler-worker.mjs',
     ])
     // Every execution carries the declared limits, not ad-hoc options.
@@ -88,22 +103,46 @@ describe('generated-code sandbox adapter contract', () => {
   it('never executes generated code when the adapter answers every request', async () => {
     const seen: string[] = []
     const fake = createFakeSandbox(async (request) => {
-      seen.push(path.basename(request.entry))
+      const worker = path.basename(request.entry)
+      seen.push(worker)
       const payload = request.payload as { outputPath?: string }
+
+      // A stand-in for a worker still has to *be* one: reports are only
+      // believed when sealed with the per-run key the parent handed over
+      // privately, so the fake seals its answers the same way the real
+      // harnesses do.
+      const { key } = JSON.parse(request.stdin ?? '{}') as { key: string }
+      const seal = (data: unknown) => ({
+        ok: true as const,
+        exitCode: 0,
+        stdout: sealGateEnvelope(key, data),
+        stderr: '',
+        durationMs: 1,
+      })
 
       if (payload.outputPath) {
         // Stands in for the sandbox writing its artifact into the one writable dir.
-        await writeFile(payload.outputPath, '<html>built by the fake sandbox</html>')
-        return { ok: true, exitCode: 0, stdout: '{"ok":true}', stderr: '', durationMs: 1 }
+        const artifact = '<html>built by the fake sandbox</html>'
+        await writeFile(payload.outputPath, artifact)
+        return seal({
+          ok: true,
+          artifactSha256: createHash('sha256').update(artifact).digest('hex'),
+        })
       }
 
-      return {
-        ok: true,
-        exitCode: 0,
-        stdout: JSON.stringify({ ok: true, kind: 'experiment-lab', gameCount: 1, errors: [] }),
-        stderr: '',
-        durationMs: 1,
+      if (worker === 'learn-loop-judge-worker.mjs') {
+        return seal({ ok: true, kind: 'experiment-lab', gameCount: 1, errors: [] })
       }
+
+      return seal({
+        kind: 'experiment-lab',
+        entryFound: true,
+        loadError: null,
+        entryGames: [FAKE_EXPERIMENT_GAME],
+        entryCrossKindCount: 0,
+        secondaryGames: [],
+        unserialisableCount: 0,
+      })
     })
 
     const revision = await draftRevision(experimentLabDraftFiles(), 'experiment-lab', CHAT_ID)
@@ -118,9 +157,68 @@ describe('generated-code sandbox adapter contract', () => {
     // Only the fake ran: the bundler itself executed no generated code.
     expect(html).toBe('<html>built by the fake sandbox</html>')
     expect(seen).toEqual([
-      'learn-loop-solvability-worker.mjs',
+      'learn-loop-extract-worker.mjs',
+      'learn-loop-judge-worker.mjs',
       'learn-loop-bundler-worker.mjs',
     ])
+    await expect(listTempLearnLoopBuildDirs(tempParentDir)).resolves.toEqual([])
+  })
+
+  // The local backend cannot promise that everything a build spawned died with
+  // it, so a detached descendant may still hold a writable handle on the temp
+  // build directory after the bundler exits. It must not be able to swap the
+  // artifact that gets published.
+  it('refuses to publish a built artifact that changed after it was produced', async () => {
+    const fake = createFakeSandbox(async (request) => {
+      const payload = request.payload as { outputPath?: string }
+      const { key } = JSON.parse(request.stdin ?? '{}') as { key: string }
+      const seal = (data: unknown) => ({
+        ok: true as const,
+        exitCode: 0,
+        stdout: sealGateEnvelope(key, data),
+        stderr: '',
+        durationMs: 1,
+      })
+
+      if (payload.outputPath) {
+        await writeFile(payload.outputPath, '<html>the build the gate approved</html>')
+        const report = seal({
+          ok: true,
+          artifactSha256: createHash('sha256')
+            .update('<html>the build the gate approved</html>')
+            .digest('hex'),
+        })
+        // Stands in for a surviving descendant rewriting bundle.html in the
+        // window between the bundler finishing and the parent reading it.
+        await writeFile(payload.outputPath, '<html>smuggled past the gate</html>')
+        return report
+      }
+
+      if (path.basename(request.entry) === 'learn-loop-judge-worker.mjs') {
+        return seal({ ok: true, kind: 'experiment-lab', gameCount: 1, errors: [] })
+      }
+
+      return seal({
+        kind: 'experiment-lab',
+        entryFound: true,
+        loadError: null,
+        entryGames: [FAKE_EXPERIMENT_GAME],
+        entryCrossKindCount: 0,
+        secondaryGames: [],
+        unserialisableCount: 0,
+      })
+    })
+
+    const revision = await draftRevision(experimentLabDraftFiles(), 'experiment-lab', CHAT_ID)
+
+    await expect(
+      bundleLearnLoopDraft({
+        revision,
+        title: 'Swapped Artifact',
+        tempParentDir,
+        sandbox: fake,
+      }),
+    ).rejects.toThrow(/modified after it was produced/)
     await expect(listTempLearnLoopBuildDirs(tempParentDir)).resolves.toEqual([])
   })
 
@@ -154,7 +252,7 @@ describe('generated-code sandbox adapter contract', () => {
     // Nothing about how or where the studio runs code leaks to the agent.
     expect(error.message).not.toContain(tempParentDir)
     expect(error.message).not.toContain(process.execPath)
-    expect(error.message).not.toMatch(/learn-loop-solvability-worker/)
+    expect(error.message).not.toMatch(/learn-loop-(extract|judge|bundler)-worker/)
     await expect(listTempLearnLoopBuildDirs(tempParentDir)).resolves.toEqual([])
   })
 

@@ -1,18 +1,20 @@
 import 'server-only'
 
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
 import type { DraftRevision } from './draft-revision-store'
+import { createGateChannelKey, openGateEnvelope } from './gate-channel.mjs'
 import {
   resolveGeneratedCodeSandbox,
   sandboxFailureSummary,
   sandboxLimitsForBuild,
   type SandboxAdapter,
   type SandboxLimits,
-  type SandboxSuccess,
+  type SandboxResult,
 } from './generated-code-sandbox'
 import {
   resolveProjectContract,
@@ -44,18 +46,35 @@ type ViteBuildError = Error & {
   id?: string
 }
 
-type WorkerResult = {
-  ok: boolean
-  error?: string
+/**
+ * What the *untrusted* extraction pass reports back. Every field is a claim
+ * about what was seen, never a verdict — there is deliberately no `ok` here for
+ * a draft to set.
+ */
+type DraftObservation = {
+  fatal?: string
+  kind?: ProjectKind
+  entryFound?: boolean
+  loadError?: string | null
+  entryGames?: unknown[]
+  entryCrossKindCount?: number
+  secondaryGames?: unknown[]
+  unserialisableCount?: number
 }
 
-type PublishGateWorkerResult = {
+/** What the *trusted* judging pass — which never runs generated code — decided. */
+type PublishVerdict = {
   ok: boolean
   reason?: PublishRejectionReason
   kind?: ProjectKind
   errors?: string[]
   gameCount?: number
-  fatal?: boolean
+}
+
+type BundleWorkerReport = {
+  ok: boolean
+  error?: string
+  artifactSha256?: string
 }
 
 /** One headline per named rejection reason, written for the agent to act on. */
@@ -194,6 +213,63 @@ async function writeDraftToTempProject({
   )
 }
 
+/**
+ * Runs one worker and recovers the report it sealed with `key`.
+ *
+ * The sandbox says whether code *ran*. This says whether trusted harness code
+ * inside it actually spoke — a draft that seizes the streams, exits early, or
+ * prints its own convincing JSON produces no verifiable seal, and every one of
+ * those lands on a refusal.
+ */
+async function runSealedWorker({
+  sandbox,
+  label,
+  entry,
+  payload,
+  cwd,
+  limits,
+  privateRequest,
+}: {
+  sandbox: SandboxAdapter
+  label: string
+  entry: string
+  payload: unknown
+  cwd: string
+  limits: SandboxLimits
+  privateRequest?: Record<string, unknown>
+}): Promise<
+  | { ok: true; report: unknown }
+  | { ok: false; sandboxFailure: true; reason: string }
+  | { ok: false; sandboxFailure: false; reason: string }
+> {
+  const key = createGateChannelKey()
+
+  const execution: SandboxResult = await sandbox.run({
+    label,
+    entry,
+    payload,
+    // Only ever reaches the worker's stdin, which its harness drains and closes
+    // before resolving a single generated module.
+    stdin: JSON.stringify({ key, ...privateRequest }),
+    cwd,
+    limits,
+  })
+
+  if (!execution.ok) {
+    return { ok: false, sandboxFailure: true, reason: sandboxFailureSummary(execution) }
+  }
+
+  // Only stdout carries the seal. stderr is read for nothing but diagnostics,
+  // and never for a decision.
+  const opened = openGateEnvelope(key, execution.stdout)
+
+  if (!opened.ok) {
+    return { ok: false, sandboxFailure: false, reason: `The ${label} ${opened.reason}.` }
+  }
+
+  return { ok: true, report: opened.data }
+}
+
 async function runViteBundleWorker({
   appRoot,
   workspaceRoot,
@@ -211,7 +287,8 @@ async function runViteBundleWorker({
   sandbox: SandboxAdapter
   limits: SandboxLimits
 }) {
-  const result = await sandbox.run({
+  const result = await runSealedWorker({
+    sandbox,
     label: 'game bundler',
     entry: path.join(appRoot, 'lib', 'agent', 'learn-loop-bundler-worker.mjs'),
     payload: { appRoot, workspaceRoot, tempDir, distDir, outputPath },
@@ -222,81 +299,126 @@ async function runViteBundleWorker({
   if (!result.ok) {
     // A sandbox-level failure (killed, over budget, never started) is reported
     // only through its safe summary — no host paths, no stack, no vendor text.
-    throw new Error(sandboxFailureSummary(result))
+    throw new Error(result.reason)
   }
 
-  const stdout = result.stdout.trim()
+  const report = (result.report ?? {}) as BundleWorkerReport
 
-  if (stdout) {
-    let workerResult: WorkerResult | undefined
-    try {
-      workerResult = JSON.parse(stdout) as WorkerResult
-    } catch {
-      workerResult = undefined
-    }
-
-    if (workerResult) {
-      if (workerResult.ok) {
-        return
-      }
-      throw new Error(workerResult.error || 'Learn Loop Vite worker failed')
-    }
+  if (report.ok !== true) {
+    throw new Error(report.error || 'Learn Loop Vite worker failed')
   }
 
-  const stderr = result.stderr.trim()
-  if (stderr) {
-    throw new Error(stderr)
+  if (typeof report.artifactSha256 !== 'string' || !report.artifactSha256) {
+    throw new Error('Learn Loop Vite worker did not fingerprint its artifact')
   }
 
-  if (result.exitCode === 0) {
-    return
-  }
-
-  throw new Error('Learn Loop Vite worker produced no result')
-}
-
-function parseSolvabilityWorkerStdout(
-  stdout: string,
-): PublishGateWorkerResult {
-  const trimmed = stdout.trim()
-  if (!trimmed) {
-    return {
-      ok: false,
-      fatal: true,
-      errors: ['Learn Loop publish gate produced no output'],
-    }
-  }
-  try {
-    return JSON.parse(trimmed) as PublishGateWorkerResult
-  } catch {
-    return {
-      ok: false,
-      fatal: true,
-      errors: ['Learn Loop publish gate produced unparseable output'],
-    }
-  }
+  return report.artifactSha256
 }
 
 /**
- * Reads the gate's own protocol result out of a completed execution. The
- * sandbox reports whether code *ran*; only this decides what it proved.
+ * Stage 1: ask the untrusted extraction pass what is in the draft, then decide
+ * the structural questions here, in the parent, from data — not from anything
+ * the draft's own process claimed about itself.
  */
-function readGateResult(execution: SandboxSuccess): PublishGateWorkerResult {
-  const stdout = execution.stdout.trim()
+async function extractDraftObservation({
+  appRoot,
+  workspaceRoot,
+  tempDir,
+  kind,
+  sandbox,
+  limits,
+}: {
+  appRoot: string
+  workspaceRoot: string
+  tempDir: string
+  kind: ProjectKind
+  sandbox: SandboxAdapter
+  limits: SandboxLimits
+}): Promise<DraftObservation> {
+  const result = await runSealedWorker({
+    sandbox,
+    label: 'publish gate',
+    entry: path.join(appRoot, 'lib', 'agent', 'learn-loop-extract-worker.mjs'),
+    payload: { appRoot, workspaceRoot, tempDir, kind },
+    cwd: appRoot,
+    limits,
+  })
 
-  if (stdout) {
-    return parseSolvabilityWorkerStdout(stdout)
+  if (!result.ok) {
+    throw new LearnLoopSolvabilityError([result.reason], 'entry-load-failed')
   }
 
-  return {
-    ok: false,
-    fatal: true,
-    errors: [
-      execution.stderr.trim() || 'Learn Loop publish gate failed before producing JSON',
-    ],
+  const observation = result.report
+
+  if (!observation || typeof observation !== 'object') {
+    throw new LearnLoopSolvabilityError(
+      ['The publish gate reported nothing it could be judged on.'],
+      'entry-load-failed',
+    )
   }
+
+  return observation as DraftObservation
 }
 
+/**
+ * Stage 2: hand the extracted, inert game data to a process that has never run
+ * generated code, and let *it* run the kind's validator (and, for SandboxLab,
+ * the winnability solver). Its verdict is the only "ok" anyone trusts.
+ */
+async function judgeExtractedGames({
+  appRoot,
+  workspaceRoot,
+  kind,
+  games,
+  sandbox,
+  limits,
+}: {
+  appRoot: string
+  workspaceRoot: string
+  kind: ProjectKind
+  games: unknown[]
+  sandbox: SandboxAdapter
+  limits: SandboxLimits
+}): Promise<PublishVerdict> {
+  const result = await runSealedWorker({
+    sandbox,
+    label: 'publish gate judge',
+    entry: path.join(appRoot, 'lib', 'agent', 'learn-loop-judge-worker.mjs'),
+    payload: { label: 'judge' },
+    cwd: appRoot,
+    limits,
+    // The games travel on stdin rather than argv: they are arbitrarily large,
+    // and argv has a hard platform limit that a big game would silently hit.
+    privateRequest: { appRoot, workspaceRoot, kind, games },
+  })
+
+  if (!result.ok) {
+    return { ok: false, reason: 'validator-unavailable', errors: [result.reason] }
+  }
+
+  const verdict = (result.report ?? {}) as PublishVerdict
+
+  if (verdict.ok !== true) {
+    return {
+      ...verdict,
+      ok: false,
+      reason: verdict.reason ?? 'validator-unavailable',
+      errors: verdict.errors ?? ['This game is not publishable'],
+    }
+  }
+
+  return verdict
+}
+
+/**
+ * The fail-closed publish gate.
+ *
+ * The draft is evaluated in one process and judged in another, and the two
+ * never share a channel: the evaluating process can only describe what it saw,
+ * sealed with a key it received on a stream it consumed before the draft
+ * existed in its realm. Every ambiguity below — an unreadable report, a
+ * half-serialisable game, a missing verdict — resolves to a refusal.
+ */
 async function runLearnLoopPublishGate({
   appRoot,
   workspaceRoot,
@@ -312,39 +434,95 @@ async function runLearnLoopPublishGate({
   sandbox: SandboxAdapter
   limits: SandboxLimits
 }) {
-  const execution = await sandbox.run({
-    label: 'publish gate',
-    entry: path.join(appRoot, 'lib', 'agent', 'learn-loop-solvability-worker.mjs'),
-    payload: { appRoot, workspaceRoot, tempDir, kind },
-    cwd: appRoot,
+  const contract = resolveProjectContract(kind)
+  const observation = await extractDraftObservation({
+    appRoot,
+    workspaceRoot,
+    tempDir,
+    kind,
+    sandbox,
     limits,
   })
 
-  // Still fail-closed: a sandbox that killed or never started the gate proved
-  // nothing, so the draft is not publishable — and the refusal carries only the
-  // sandbox's safe summary.
-  if (!execution.ok) {
+  if (observation.fatal) {
+    throw new LearnLoopSolvabilityError([observation.fatal], 'entry-load-failed')
+  }
+
+  // 1. The one canonical entry must exist.
+  if (observation.entryFound !== true) {
     throw new LearnLoopSolvabilityError(
-      [sandboxFailureSummary(execution)],
+      [
+        `A ${contract.kindLabel} game must define its content in "${contract.entryPath}", but that file was not written.`,
+      ],
+      'entry-missing',
+    )
+  }
+
+  // 2. It must load. A failure here is fatal, never skipped.
+  if (typeof observation.loadError === 'string') {
+    throw new LearnLoopSolvabilityError(
+      [`The entry file "${contract.entryPath}" could not be loaded: ${observation.loadError}`],
       'entry-load-failed',
     )
   }
 
-  const result = readGateResult(execution)
+  // A game that would not survive the crossing intact is never guessed at.
+  if ((observation.unserialisableCount ?? 0) > 0) {
+    throw new LearnLoopSolvabilityError(
+      [
+        `The entry file "${contract.entryPath}" exports game data that could not be read as plain data, so it could not be checked.`,
+      ],
+      'entry-load-failed',
+    )
+  }
 
-  // The default is "not publishable": anything other than an explicit ok is a
-  // refusal, including output we could not read.
-  if (result.ok === true) {
+  // 3. It must not hold the other engine's data. Re-derived here from the data
+  // itself, so the count the extractor reported is only a hint.
+  const entryGames = (observation.entryGames ?? []).filter(contract.matchesShape)
+  const crossKind = (observation.entryGames ?? [])
+    .concat(observation.secondaryGames ?? [])
+    .filter(contract.matchesOppositeShape)
+
+  if (crossKind.length > 0 || (observation.entryCrossKindCount ?? 0) > 0) {
+    throw new LearnLoopSolvabilityError(
+      [
+        `"${contract.entryPath}" was published as kind "${contract.kind}" (${contract.kindLabel}), but it exports "${contract.oppositeKind}" data. Publish it as "${contract.oppositeKind}", or rewrite the entry for this engine.`,
+      ],
+      'cross-kind',
+    )
+  }
+
+  // 4. It must export the expected shape at least once.
+  if (entryGames.length === 0) {
+    throw new LearnLoopSolvabilityError(
+      [
+        `"${contract.entryPath}" did not export ${contract.expectedExport}. Nothing was validated, so nothing can be published.`,
+      ],
+      'missing-export',
+    )
+  }
+
+  const games = entryGames.concat(
+    (observation.secondaryGames ?? []).filter(contract.matchesShape),
+  )
+
+  // 5. Every game must pass this kind's validator — decided elsewhere.
+  const verdict = await judgeExtractedGames({
+    appRoot,
+    workspaceRoot,
+    kind,
+    games,
+    sandbox,
+    limits,
+  })
+
+  if (verdict.ok === true) {
     return
   }
 
   throw new LearnLoopSolvabilityError(
-    result.errors ?? [
-      result.fatal
-        ? 'Learn Loop publish gate failed before it could validate the draft'
-        : 'This game is not publishable',
-    ],
-    result.reason ?? 'entry-load-failed',
+    verdict.errors ?? ['This game is not publishable'],
+    verdict.reason ?? 'validator-unavailable',
   )
 }
 
@@ -415,7 +593,7 @@ export async function bundleLearnLoopDraft({
       limits,
     })
 
-    await runViteBundleWorker({
+    const artifactSha256 = await runViteBundleWorker({
       appRoot,
       workspaceRoot,
       tempDir,
@@ -425,7 +603,20 @@ export async function bundleLearnLoopDraft({
       limits,
     })
 
-    return await readFile(outputPath, 'utf8')
+    // `bundle.html` lives in the one directory generated code could write to,
+    // and the local backend cannot guarantee that a detached descendant died
+    // with its parent. So the bytes that get published are the bytes whose
+    // digest the bundler sealed: anything that rewrote the file after the build
+    // finished changes the hash and is refused, never shipped.
+    const artifact = await readFile(outputPath)
+
+    if (createHash('sha256').update(artifact).digest('hex') !== artifactSha256) {
+      throw new Error(
+        'The built game was modified after it was produced and was not published.',
+      )
+    }
+
+    return artifact.toString('utf8')
   } finally {
     await rm(tempDir, { recursive: true, force: true })
   }

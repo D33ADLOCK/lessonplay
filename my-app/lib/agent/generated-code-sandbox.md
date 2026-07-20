@@ -8,16 +8,69 @@ happen before LessonPlay offers hosted, public generation.
 
 Publishing a generated game **executes generated code twice**:
 
-1. `learn-loop-solvability-worker.mjs` — the fail-closed publish gate SSR-loads
-   the generated entry module through Vite, which evaluates it.
+1. `learn-loop-extract-worker.mjs` — stage 1 of the publish gate SSR-loads the
+   generated entry module through Vite, which evaluates it.
 2. `learn-loop-bundler-worker.mjs` — the Vite build evaluates generated modules
    again while bundling.
 
-Both are untrusted inputs: a generated file can be malicious or
-prompt-injected. Since #104 both call sites go through exactly one interface,
-`SandboxAdapter`, so the isolation mechanism is a single swap and the gate and
-bundler never touch process APIs. There is now exactly one `execFile` call in
-`my-app/lib`, and it lives inside the adapter.
+A third execution, `learn-loop-judge-worker.mjs`, runs behind the same seam but
+is deliberately **not** an untrusted one — see the next section.
+
+Both untrusted executions take generated files as input, and a generated file
+can be malicious or prompt-injected. Since #104 all call sites go through
+exactly one interface, `SandboxAdapter`, so the isolation mechanism is a single
+swap and the gate and bundler never touch process APIs. There is exactly one
+`execFile` call in `my-app/lib`, and it lives inside the adapter.
+
+## Evaluation domain vs judging domain
+
+A sandbox answers "did this code run, and did it stay inside its budget". It
+cannot answer "is this game publishable", because inside the box the generated
+module owns the process: its stdout, its stderr, its exit code. A publish gate
+that SSR-loads a draft and then reports its verdict on that same process' stdout
+is asking the defendant to write the verdict — and a three-line entry file was
+enough to forge a pass. A vendor microVM does not fix this: the payload would
+forge its own stdout inside the microVM too.
+
+So the gate is split across two executions that never share a realm:
+
+- **extraction** (`learn-loop-extract-worker.mjs`) evaluates the draft and has
+  no verdict to give. It reports *observations* — entry found, load error,
+  which exports are this kind's data, which are the other kind's — as inert
+  JSON. It never loads a validator, and there is no `ok` field for it to set.
+- **judging** (`learn-loop-judge-worker.mjs`) decides. Its Vite root is the app,
+  the only module it resolves is `@learn-loop/core`, and the games it validates
+  arrive as parsed data on stdin. No generated code has ever run in it, so the
+  validators and the winnability solver run somewhere the draft cannot reach.
+
+The structural decisions between the two stages — `entry-missing`,
+`entry-load-failed`, `cross-kind`, `missing-export` — are made by the parent in
+`learn-loop-bundler.ts`, from the observed data, re-applying the contract's own
+shape predicates rather than trusting the extractor's classification.
+
+Both workers seal their reports with a per-run HMAC key the parent mints and
+delivers on **stdin** — see `gate-channel.mjs`. `payload` (argv) and `env` are
+both readable by a generated module out of its own process; stdin is the one
+channel a harness can drain and close *before* evaluating anything untrusted.
+Hence `SandboxRequest.stdin`. An unsealed, forged, duplicated, replayed or
+absent report is "not proven", which is a refusal.
+
+The bundler worker reports the same way, and additionally seals a SHA-256 of the
+artifact it wrote. Because `descendant-teardown` is `false` on the local
+backend, a detached process spawned during the gate can outlive SIGKILL and
+rewrite `bundle.html` inside the temp directory after the build finishes. The
+parent re-hashes the file it actually reads: a swapped artifact fails the
+comparison and is refused rather than published.
+
+**Residual risk, not closed by this split.** The gate judges what the entry
+module exports under SSR, and the bundle is built from the same sources in a
+separate pass, so a draft that deliberately exports different data server-side
+than it evaluates in a browser is still judged on the server-side value. And
+because extraction is in-realm, a draft can in principle tamper with the
+harness' view of its own exports (a heap-snapshot read of the signing key is the
+extreme case). Both are contained by the same property: whatever data reaches
+the judge is validated by the real validators, so the failure mode is "a draft
+substitutes one game for another", never "a draft skips validation".
 
 ## The contract
 

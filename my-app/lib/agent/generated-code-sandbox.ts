@@ -73,6 +73,18 @@ export type SandboxRequest = {
   readonly entry: string
   /** JSON-serialisable input. Nothing else — no env, no handles, no closures. */
   readonly payload: unknown
+  /**
+   * Input written to the execution's stdin and then closed.
+   *
+   * This is the *private* half of the request. `payload` lands in `argv`, which
+   * generated code running inside the execution can read straight back out of
+   * its own process — as it can `env`. stdin is the one channel a harness can
+   * drain before evaluating anything untrusted, so it is where the publish
+   * gate's per-run signing key travels. Never put a host secret here: it is only
+   * private *from the generated code*, and only because the harness consumes it
+   * first.
+   */
+  readonly stdin?: string
   /** Working directory for the execution. */
   readonly cwd: string
   readonly limits: SandboxLimits
@@ -226,7 +238,7 @@ export function createLocalChildProcessSandbox(): SandboxAdapter {
       const durationMs = () => Date.now() - startedAt
 
       try {
-        const { stdout, stderr } = await execFileAsync(
+        const execution = execFileAsync(
           process.execPath,
           [request.entry, JSON.stringify(request.payload ?? {})],
           {
@@ -238,6 +250,18 @@ export function createLocalChildProcessSandbox(): SandboxAdapter {
             maxBuffer: limits.maxOutputBytes,
           },
         )
+
+        // Always written and always closed, even when empty: a harness that
+        // reads stdin to EOF before doing anything must not be able to hang.
+        const childStdin = execution.child.stdin
+        if (childStdin) {
+          // A child that exits early makes this an EPIPE, which is its problem,
+          // not a sandbox failure.
+          childStdin.on('error', () => {})
+          childStdin.end(request.stdin ?? '')
+        }
+
+        const { stdout, stderr } = await execution
 
         return {
           ok: true,

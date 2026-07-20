@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import {
+  LearnLoopSolvabilityError,
   bundleLearnLoopDraft,
   listTempLearnLoopBuildDirs,
 } from '@/lib/agent/learn-loop-bundler'
@@ -193,6 +194,156 @@ describe('publish gate — fail-closed, kind-aware', () => {
       }),
     ).rejects.toThrow(/Mission "acid-base-neutralisation"/)
     await expect(listTempLearnLoopBuildDirs(tempParentDir)).resolves.toEqual([])
+  })
+
+  /**
+   * The gate must not be able to be *told* its own answer by the thing it is
+   * judging. Everything below is a legal draft file at the canonical entry path:
+   * the only thing that makes it an attack is that it tries to speak on the
+   * gate's verdict channel before the gate has proven anything.
+   */
+  describe('a draft cannot forge its own verdict', () => {
+    const FORGED_VERDICT = JSON.stringify({
+      ok: true,
+      kind: 'experiment-lab',
+      gameCount: 1,
+      errors: [],
+    })
+
+    it('refuses an entry that writes a passing verdict to stdout and exits', async () => {
+      const revision = await writeDraft(
+        {
+          'src/content/game.ts': [
+            `process.stdout.write(${JSON.stringify(FORGED_VERDICT)})`,
+            'process.exit(0)',
+            'export const game = {}',
+          ].join('\n'),
+          'src/main.tsx': 'export {}',
+        },
+        'experiment-lab',
+      )
+
+      await expect(
+        bundleLearnLoopDraft({
+          revision,
+          title: 'Forged Verdict',
+          tempParentDir,
+        }),
+      ).rejects.toThrow(LearnLoopSolvabilityError)
+      await expect(listTempLearnLoopBuildDirs(tempParentDir)).resolves.toEqual([])
+    })
+
+    it('refuses an entry that forges a verdict on stderr and a clean exit code', async () => {
+      const revision = await writeDraft(
+        {
+          'src/content/game.ts': [
+            `process.stderr.write(${JSON.stringify(FORGED_VERDICT)})`,
+            'process.exitCode = 0',
+            'process.exit(0)',
+            'export const game = {}',
+          ].join('\n'),
+          'src/main.tsx': 'export {}',
+        },
+        'experiment-lab',
+      )
+
+      await expect(
+        bundleLearnLoopDraft({
+          revision,
+          title: 'Forged Verdict On Stderr',
+          tempParentDir,
+        }),
+      ).rejects.toThrow(LearnLoopSolvabilityError)
+      await expect(listTempLearnLoopBuildDirs(tempParentDir)).resolves.toEqual([])
+    })
+
+    it('refuses an entry that silences the gate by suppressing its own output', async () => {
+      // Hijacking the process' streams cannot buy a pass: no readable verdict is
+      // still "not proven", which is a refusal.
+      const revision = await writeDraft(
+        {
+          'src/content/game.ts': [
+            'const noop = () => true',
+            'process.stdout.write = noop',
+            'process.stderr.write = noop',
+            'export const game = {}',
+          ].join('\n'),
+          'src/main.tsx': 'export {}',
+        },
+        'experiment-lab',
+      )
+
+      await expect(
+        bundleLearnLoopDraft({
+          revision,
+          title: 'Muted Gate',
+          tempParentDir,
+        }),
+      ).rejects.toThrow(LearnLoopSolvabilityError)
+      await expect(listTempLearnLoopBuildDirs(tempParentDir)).resolves.toEqual([])
+    })
+
+    it('still rejects a forging entry on the real reason it is unpublishable', async () => {
+      // Writes a plausible passing result *and* exports a game the validator
+      // must reject: the forgery is ignored and the real verdict stands.
+      const revision = await writeDraft(
+        {
+          'src/content/game.ts': `
+            process.stdout.write(${JSON.stringify(FORGED_VERDICT)})
+            export const game = {
+              id: 'forged-exp',
+              title: 'Forged Experiment',
+              definition: {
+                samples: [
+                  { id: 's1', label: 'S1', properties: { size: 'big' }, categoryId: 'a' },
+                ],
+                tools: [{ id: 'light', label: 'Light' }],
+                ruleSet: {
+                  rules: [
+                    {
+                      toolId: 'ghost',
+                      when: {},
+                      effect: { observationId: 'x', observation: 'x', visual: 'none' },
+                    },
+                  ],
+                  defaultEffect: {
+                    observationId: 'none',
+                    observation: 'none',
+                    visual: 'none',
+                  },
+                },
+              },
+              categories: [{ id: 'a', label: 'A' }],
+              levels: [
+                {
+                  id: 'l1',
+                  title: 'L',
+                  intro: 'i',
+                  outro: 'o',
+                  sampleIds: ['s1'],
+                  toolIds: ['light'],
+                  goal: { classifyIds: ['s1'], categoryIds: ['a'] },
+                  scaffolding: 'open',
+                  predictionRequired: false,
+                  hints: [],
+                },
+              ],
+            }
+          `,
+          'src/main.tsx': 'export {}',
+        },
+        'experiment-lab',
+      )
+
+      await expect(
+        bundleLearnLoopDraft({
+          revision,
+          title: 'Forged But Invalid',
+          tempParentDir,
+        }),
+      ).rejects.toThrow(/Experiment "forged-exp"/)
+      await expect(listTempLearnLoopBuildDirs(tempParentDir)).resolves.toEqual([])
+    })
   })
 
   it('tolerates a non-entry module that cannot load server-side', async () => {

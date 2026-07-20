@@ -1,19 +1,19 @@
 import 'server-only'
 
+import { createHash } from 'node:crypto'
+
 import { z } from 'zod'
 
-import {
-  addGameVersion,
-  getChatMetadata,
-  setGameVersionDemoUrl,
-  updateChatTitle,
-  updateChatLatestHtml,
-} from '@/lib/db/queries'
-import { uploadGameHtml } from '@/lib/storage'
+import { getChatMetadata } from '@/lib/db/queries'
 import { getDefaultDraftRevisionStore } from './draft-revision-db-backend'
 import type { DraftRevisionStore } from './draft-revision-store'
 import { bundleLearnLoopDraft, formatLearnLoopBuildError } from './learn-loop-bundler'
-import { persistLearnLoopSourceDraft } from './learn-loop-source-persistence'
+import {
+  persistLearnLoopSourceDraft,
+  type LearnLoopSourceSnapshot,
+} from './learn-loop-source-persistence'
+import { getDefaultPublicationWorkflow } from './publication-store-db'
+import type { PublicationWorkflow } from './publication-workflow'
 import { PROJECT_KINDS, type ProjectKind } from './project-contract.mjs'
 import { createSkillTools } from './tools/skills/loadSkillTool'
 
@@ -21,13 +21,18 @@ export function createGameTools({
   chatId,
   clerkUserId,
   draftStore,
+  publicationWorkflow,
 }: {
   chatId: string
   clerkUserId: string
   /** Injectable so a caller (or a test) can pin which revision store is used. */
   draftStore?: DraftRevisionStore
+  /** Injectable for the same reason: the tools never own publication state. */
+  publicationWorkflow?: PublicationWorkflow
 }) {
   const resolveDraftStore = () => draftStore ?? getDefaultDraftRevisionStore()
+  const resolvePublicationWorkflow = () =>
+    publicationWorkflow ?? getDefaultPublicationWorkflow()
   return {
     ...createSkillTools(),
     writeLearnLoopFiles: {
@@ -113,46 +118,65 @@ export function createGameTools({
           )
         }
 
-        const snapshot = await persistLearnLoopSourceDraft({ revision })
-        let html: string
+        // Publication state is not this tool's to own: hand the revision to
+        // the workflow and report whatever state it lands in. A retry with the
+        // same revision reconciles to the same attempt rather than duplicating
+        // it, and resumes at the step that failed.
+        let snapshot: LearnLoopSourceSnapshot | undefined
 
-        try {
-          html = await bundleLearnLoopDraft({ revision, title })
-        } catch (error) {
-          return {
-            ok: false,
-            error: formatLearnLoopBuildError(error),
-            snapshot,
-          }
-        }
-
-        const version = await addGameVersion({
+        const result = await resolvePublicationWorkflow().publish({
           chatId,
           clerkUserId,
           title,
-          html,
-          sourceSnapshotId: snapshot.snapshotId,
-          sourceManifestKey: snapshot.manifestKey,
-          sourceManifestUrl: snapshot.manifestUrl,
+          intent: 'publish-learn-loop',
+          draftRevisionId: revision.revisionId,
+          contentHash: revision.contentHash,
+          produceArtifact: async () => {
+            snapshot = await persistLearnLoopSourceDraft({ revision })
+
+            let html: string
+
+            try {
+              html = await bundleLearnLoopDraft({ revision, title })
+            } catch (error) {
+              throw new Error(formatLearnLoopBuildError(error))
+            }
+
+            return {
+              html,
+              sourceSnapshotId: snapshot.snapshotId,
+              sourceManifestKey: snapshot.manifestKey,
+              sourceManifestUrl: snapshot.manifestUrl,
+              // Everything this attempt wrote to storage, so an attempt that
+              // never lands can be reconciled instead of leaking objects.
+              abandonedObjectKeys: [
+                ...snapshot.files.map((file) => file.key),
+                snapshot.manifestKey,
+              ],
+            }
+          },
         })
 
-        if (!version) {
-          throw new Error('Failed to publish Learn Loop game')
+        if (result.status === 'failed') {
+          // A build failure is the agent's problem to fix, so it comes back as
+          // a result it can read. Anything later is infrastructure: surface it.
+          if (result.failedStage === 'validating') {
+            return {
+              ok: false,
+              error: result.failureReason,
+              snapshot,
+            }
+          }
+
+          throw result.cause instanceof Error
+            ? result.cause
+            : new Error(result.failureReason)
         }
-
-        const { url: demoUrl } = await uploadGameHtml({ chatId, html })
-
-        await setGameVersionDemoUrl({
-          versionId: version.id,
-          chatId,
-          clerkUserId,
-          demoUrl,
-        })
 
         return {
           ok: true,
-          versionId: version.id,
-          demoUrl,
+          versionId: result.versionId,
+          demoUrl: result.demoUrl,
           snapshot,
         }
       },
@@ -171,30 +195,25 @@ export function createGameTools({
           throw new Error('Chat not found')
         }
 
-        const version = await addGameVersion({
+        const result = await resolvePublicationWorkflow().publish({
           chatId,
           clerkUserId,
           title,
-          html,
+          intent: 'publish-html',
+          // A raw-HTML publish has no draft revision; the bytes are its
+          // identity, so the same HTML republished is the same attempt.
+          draftRevisionId: null,
+          contentHash: createHash('sha256').update(html, 'utf8').digest('hex'),
+          produceArtifact: async () => ({ html }),
         })
 
-        if (!version) {
-          throw new Error('Failed to publish game')
+        if (result.status === 'failed') {
+          throw result.cause instanceof Error
+            ? result.cause
+            : new Error(result.failureReason)
         }
 
-        await updateChatTitle({ id: chatId, clerkUserId, title })
-        await updateChatLatestHtml({ id: chatId, clerkUserId, latestHtml: html })
-
-        const { url: demoUrl } = await uploadGameHtml({ chatId, html })
-
-        await setGameVersionDemoUrl({
-          versionId: version.id,
-          chatId,
-          clerkUserId,
-          demoUrl,
-        })
-
-        return { ok: true, versionId: version.id, demoUrl }
+        return { ok: true, versionId: result.versionId, demoUrl: result.demoUrl }
       },
     },
   }

@@ -1,7 +1,11 @@
 import "server-only";
 
-import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 
+import {
+  PLAYABLE_PUBLICATION_STATUS,
+  type PublicationStatus,
+} from "@/lib/agent/publication-workflow";
 import db, { type Database } from "./connection";
 import { attachments, chats, game_versions, messages } from "./schema";
 
@@ -399,11 +403,22 @@ export async function attachAttachmentsToChat({
   return updated;
 }
 
+/**
+ * Create one publication attempt's row.
+ *
+ * The row is inserted already carrying the state the workflow put it in —
+ * never a default that could read as finished — and it does **not** move the
+ * chat's pointers. Those move only in {@link commitPublicationReady}, so a
+ * chat can never advertise a game that has not reached `ready`.
+ */
 export async function addGameVersion({
   chatId,
   clerkUserId,
   title,
   html,
+  status = PLAYABLE_PUBLICATION_STATUS,
+  idempotencyKey,
+  draftRevisionId,
   demoUrl,
   sourceSnapshotId,
   sourceManifestKey,
@@ -413,6 +428,9 @@ export async function addGameVersion({
   clerkUserId: string;
   title: string;
   html: string;
+  status?: PublicationStatus;
+  idempotencyKey?: string | null;
+  draftRevisionId?: string | null;
   demoUrl?: string | null;
   sourceSnapshotId?: string | null;
   sourceManifestKey?: string | null;
@@ -431,6 +449,13 @@ export async function addGameVersion({
         chat_id: chatId,
         title,
         html,
+        status,
+        ...(idempotencyKey !== undefined
+          ? { idempotency_key: idempotencyKey }
+          : {}),
+        ...(draftRevisionId !== undefined
+          ? { draft_revision_id: draftRevisionId }
+          : {}),
         ...(demoUrl !== undefined ? { demo_url: demoUrl } : {}),
         ...(sourceSnapshotId !== undefined
           ? { source_snapshot_id: sourceSnapshotId }
@@ -446,36 +471,20 @@ export async function addGameVersion({
         id: game_versions.id,
         chat_id: game_versions.chat_id,
         title: game_versions.title,
+        status: game_versions.status,
         demo_url: game_versions.demo_url,
+        idempotency_key: game_versions.idempotency_key,
         source_snapshot_id: game_versions.source_snapshot_id,
         source_manifest_key: game_versions.source_manifest_key,
         source_manifest_url: game_versions.source_manifest_url,
         created_at: game_versions.created_at,
       });
 
-    await requireDb()
-      .update(chats)
-      .set({
-        title,
-        latest_html: html,
-        ...(demoUrl !== undefined ? { demo_url: demoUrl } : {}),
-        ...(sourceSnapshotId !== undefined
-          ? { source_snapshot_id: sourceSnapshotId }
-          : {}),
-        ...(sourceManifestKey !== undefined
-          ? { source_manifest_key: sourceManifestKey }
-          : {}),
-        ...(sourceManifestUrl !== undefined
-          ? { source_manifest_url: sourceManifestUrl }
-          : {}),
-        updated_at: new Date(),
-      })
-      .where(eq(chats.id, chatId));
-
     return version
       ? {
           ...version,
           demoUrl: version.demo_url,
+          idempotencyKey: version.idempotency_key,
           sourceSnapshotId: version.source_snapshot_id,
           sourceManifestKey: version.source_manifest_key,
           sourceManifestUrl: version.source_manifest_url,
@@ -487,7 +496,101 @@ export async function addGameVersion({
   }
 }
 
-export async function setGameVersionDemoUrl({
+/** The row a retry reconciles to. Includes `html` so a retry can resume. */
+export async function getGameVersionByIdempotencyKey({
+  chatId,
+  clerkUserId,
+  idempotencyKey,
+}: {
+  chatId: string;
+  clerkUserId: string;
+  idempotencyKey: string;
+}) {
+  try {
+    const [version] = await requireDb()
+      .select({
+        id: game_versions.id,
+        chat_id: game_versions.chat_id,
+        title: game_versions.title,
+        html: game_versions.html,
+        status: game_versions.status,
+        demoUrl: game_versions.demo_url,
+        idempotencyKey: game_versions.idempotency_key,
+        failureReason: game_versions.failure_reason,
+        abandonedObjectKeys: game_versions.abandoned_object_keys,
+        draftRevisionId: game_versions.draft_revision_id,
+        sourceSnapshotId: game_versions.source_snapshot_id,
+        sourceManifestKey: game_versions.source_manifest_key,
+        sourceManifestUrl: game_versions.source_manifest_url,
+        createdAt: game_versions.created_at,
+      })
+      .from(game_versions)
+      .innerJoin(
+        chats,
+        and(
+          eq(game_versions.chat_id, chats.id),
+          eq(chats.clerk_user_id, clerkUserId),
+        ),
+      )
+      .where(
+        and(
+          eq(game_versions.chat_id, chatId),
+          eq(game_versions.idempotency_key, idempotencyKey),
+        ),
+      )
+      .limit(1);
+
+    return version;
+  } catch (error) {
+    console.error("Failed to look up game version by idempotency key");
+    throw error;
+  }
+}
+
+/**
+ * Re-arm a failed attempt for another upload. Guarded so only a `failed` row
+ * can be resumed — a landed publication is never reopened.
+ */
+export async function markPublicationUploading({
+  versionId,
+  chatId,
+}: {
+  versionId: string;
+  chatId: string;
+  clerkUserId?: string;
+}) {
+  try {
+    const [version] = await requireDb()
+      .update(game_versions)
+      .set({ status: "uploading" })
+      .where(
+        and(
+          eq(game_versions.id, versionId),
+          eq(game_versions.chat_id, chatId),
+          inArray(game_versions.status, ["failed", "uploading"]),
+        ),
+      )
+      .returning({ id: game_versions.id, status: game_versions.status });
+
+    return version;
+  } catch (error) {
+    console.error("Failed to mark publication uploading in database");
+    throw error;
+  }
+}
+
+/**
+ * The one commit that makes a publication real.
+ *
+ * The version's `ready` status + demo URL and the chat's latest pointers move
+ * inside a single transaction, so the two can never disagree about what the
+ * latest playable game is. The chat's pointers are read from the version row
+ * itself rather than passed in, which is what keeps them in step.
+ *
+ * The `status = 'uploading'` guard is the database half of the state machine:
+ * a row cannot be committed into `ready` without having passed through upload.
+ */
+export async function commitPublicationReady({
   versionId,
   chatId,
   clerkUserId,
@@ -505,41 +608,170 @@ export async function setGameVersionDemoUrl({
       return undefined;
     }
 
-    const [version] = await requireDb()
-      .update(game_versions)
-      .set({ demo_url: demoUrl })
-      .where(eq(game_versions.id, versionId))
-      .returning({
-        id: game_versions.id,
-        chat_id: game_versions.chat_id,
-        title: game_versions.title,
-        demo_url: game_versions.demo_url,
-        source_snapshot_id: game_versions.source_snapshot_id,
-        source_manifest_key: game_versions.source_manifest_key,
-        source_manifest_url: game_versions.source_manifest_url,
-        created_at: game_versions.created_at,
-      });
+    return await requireDb().transaction(async (tx) => {
+      const [version] = await tx
+        .update(game_versions)
+        .set({
+          status: PLAYABLE_PUBLICATION_STATUS,
+          demo_url: demoUrl,
+          failure_reason: null,
+          // The attempt landed: its objects are live, not orphans.
+          abandoned_object_keys: null,
+        })
+        .where(
+          and(
+            eq(game_versions.id, versionId),
+            eq(game_versions.chat_id, chatId),
+            eq(game_versions.status, "uploading"),
+          ),
+        )
+        .returning({
+          id: game_versions.id,
+          chat_id: game_versions.chat_id,
+          title: game_versions.title,
+          html: game_versions.html,
+          status: game_versions.status,
+          demo_url: game_versions.demo_url,
+          source_snapshot_id: game_versions.source_snapshot_id,
+          source_manifest_key: game_versions.source_manifest_key,
+          source_manifest_url: game_versions.source_manifest_url,
+          created_at: game_versions.created_at,
+        });
 
-    await requireDb()
-      .update(chats)
-      .set({ demo_url: demoUrl })
-      .where(eq(chats.id, chatId));
+      if (!version) {
+        return undefined;
+      }
 
-    return version
-      ? {
-          ...version,
-          demoUrl: version.demo_url,
-          sourceSnapshotId: version.source_snapshot_id,
-          sourceManifestKey: version.source_manifest_key,
-          sourceManifestUrl: version.source_manifest_url,
-        }
-      : version;
+      await tx
+        .update(chats)
+        .set({
+          title: version.title,
+          latest_html: version.html,
+          demo_url: demoUrl,
+          source_snapshot_id: version.source_snapshot_id,
+          source_manifest_key: version.source_manifest_key,
+          source_manifest_url: version.source_manifest_url,
+          updated_at: new Date(),
+        })
+        .where(eq(chats.id, chatId));
+
+      return {
+        id: version.id,
+        chat_id: version.chat_id,
+        title: version.title,
+        status: version.status,
+        demo_url: version.demo_url,
+        demoUrl: version.demo_url,
+        sourceSnapshotId: version.source_snapshot_id,
+        sourceManifestKey: version.source_manifest_key,
+        sourceManifestUrl: version.source_manifest_url,
+        created_at: version.created_at,
+      };
+    });
   } catch (error) {
-    console.error("Failed to update game version demo URL in database");
+    console.error("Failed to commit publication in database");
     throw error;
   }
 }
 
+/**
+ * Record why an attempt failed, together with the storage keys it abandoned.
+ * The chat's pointers are untouched, so a failed attempt can never be served.
+ */
+export async function markPublicationFailed({
+  versionId,
+  chatId,
+  failureReason,
+  abandonedObjectKeys,
+}: {
+  versionId: string;
+  chatId: string;
+  clerkUserId?: string;
+  failureReason: string;
+  abandonedObjectKeys?: string[];
+}) {
+  try {
+    const [version] = await requireDb()
+      .update(game_versions)
+      .set({
+        status: "failed",
+        failure_reason: failureReason,
+        abandoned_object_keys:
+          abandonedObjectKeys && abandonedObjectKeys.length > 0
+            ? abandonedObjectKeys
+            : null,
+      })
+      .where(
+        and(
+          eq(game_versions.id, versionId),
+          eq(game_versions.chat_id, chatId),
+          // `ready` is terminal: a landed publication is never marked failed.
+          inArray(game_versions.status, [
+            "pending",
+            "validating",
+            "uploading",
+            "failed",
+          ]),
+        ),
+      )
+      .returning({
+        id: game_versions.id,
+        status: game_versions.status,
+        failure_reason: game_versions.failure_reason,
+      });
+
+    return version;
+  } catch (error) {
+    console.error("Failed to record publication failure in database");
+    throw error;
+  }
+}
+
+/**
+ * Every failed attempt that left storage objects behind.
+ *
+ * This is the hand-off to the storage reconciliation pass: it reads these
+ * records and deletes the orphaned objects. Producing them is this module's
+ * job; sweeping them is not.
+ */
+export async function listAbandonedPublicationObjects({
+  limit = 100,
+}: { limit?: number } = {}) {
+  try {
+    const rows = await requireDb()
+      .select({
+        versionId: game_versions.id,
+        chatId: game_versions.chat_id,
+        objectKeys: game_versions.abandoned_object_keys,
+        failureReason: game_versions.failure_reason,
+        failedAt: game_versions.created_at,
+      })
+      .from(game_versions)
+      .where(
+        and(
+          eq(game_versions.status, "failed"),
+          isNotNull(game_versions.abandoned_object_keys),
+        ),
+      )
+      .orderBy(desc(game_versions.created_at))
+      .limit(limit);
+
+    return rows.map((row) => ({
+      ...row,
+      objectKeys: (row.objectKeys as string[] | null) ?? [],
+    }));
+  } catch (error) {
+    console.error("Failed to list abandoned publication objects");
+    throw error;
+  }
+}
+
+/**
+ * The playable game for a chat.
+ *
+ * Filtered to `ready` only: an attempt that is still uploading, or one that
+ * failed, must never be served as the chat's game.
+ */
 export async function getLatestGameVersion({
   chatId,
   clerkUserId,
@@ -552,6 +784,7 @@ export async function getLatestGameVersion({
       .select({
         id: game_versions.id,
         title: game_versions.title,
+        status: game_versions.status,
         demoUrl: game_versions.demo_url,
         sourceSnapshotId: game_versions.source_snapshot_id,
         sourceManifestKey: game_versions.source_manifest_key,
@@ -566,7 +799,12 @@ export async function getLatestGameVersion({
           eq(chats.clerk_user_id, clerkUserId),
         ),
       )
-      .where(eq(game_versions.chat_id, chatId))
+      .where(
+        and(
+          eq(game_versions.chat_id, chatId),
+          eq(game_versions.status, PLAYABLE_PUBLICATION_STATUS),
+        ),
+      )
       .orderBy(desc(game_versions.created_at))
       .limit(1);
 

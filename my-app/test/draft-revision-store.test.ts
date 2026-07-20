@@ -5,7 +5,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/db/queries', () => ({
   addGameVersion: vi.fn(),
   getChatMetadata: vi.fn(),
-  setGameVersionDemoUrl: vi.fn(),
+  getGameVersionByIdempotencyKey: vi.fn(),
+  getLatestGameVersion: vi.fn(),
+  markPublicationUploading: vi.fn(),
+  markPublicationFailed: vi.fn(),
+  commitPublicationReady: vi.fn(),
   updateChatTitle: vi.fn(),
   updateChatLatestHtml: vi.fn(),
 }))

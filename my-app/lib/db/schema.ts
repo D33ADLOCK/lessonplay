@@ -57,6 +57,11 @@ export const messages = pgTable(
 export type Message = InferSelectModel<typeof messages>;
 export type NewMessage = InferInsertModel<typeof messages>;
 
+/**
+ * One publication attempt. `status` is the publication state machine owned by
+ * `lib/agent/publication-workflow.ts`, which is the only writer of the
+ * publication columns below. A row is playable only at `status = 'ready'`.
+ */
 export const game_versions = pgTable(
   "game_versions",
   {
@@ -70,11 +75,37 @@ export const game_versions = pgTable(
     source_snapshot_id: text("source_snapshot_id"),
     source_manifest_key: text("source_manifest_key"),
     source_manifest_url: text("source_manifest_url"),
+    /** pending | validating | uploading | ready | failed. */
+    status: varchar("status", { length: 32 }).notNull().default("pending"),
+    /**
+     * Derived from the revision + intent being published, so a retry of the
+     * same publication reconciles to this row instead of inserting another.
+     */
+    idempotency_key: varchar("idempotency_key", { length: 128 }),
+    /** Why the attempt failed. Null on every attempt that has not failed. */
+    failure_reason: text("failure_reason"),
+    /**
+     * Storage keys this attempt wrote and then abandoned. Populated on failure
+     * and cleared when the attempt lands; a reconciliation pass reads these to
+     * delete orphaned objects.
+     */
+    abandoned_object_keys: jsonb("abandoned_object_keys"),
+    /** The exact draft revision this version was published from. */
+    draft_revision_id: uuid("draft_revision_id"),
     created_at: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => ({
     chatIdIdx: index("game_versions_chat_id_idx").on(table.chat_id),
     createdAtIdx: index("game_versions_created_at_idx").on(table.created_at),
+    chatStatusIdx: index("game_versions_chat_status_idx").on(
+      table.chat_id,
+      table.status,
+    ),
+    // One attempt per key per chat: the database, not the caller, is what makes
+    // a concurrent retry unable to create a duplicate version.
+    chatIdempotencyKeyUnique: uniqueIndex("game_versions_chat_idempotency_key_uq")
+      .on(table.chat_id, table.idempotency_key)
+      .where(sql`${table.idempotency_key} is not null`),
   }),
 );
 

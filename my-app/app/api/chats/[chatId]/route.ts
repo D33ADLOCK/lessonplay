@@ -79,6 +79,11 @@ export async function GET(
     return NextResponse.json({ error: 'Chat not found' }, { status: 404 })
   }
 
+  // "The playable game" means `ready` versions only: `getLatestGameVersion`
+  // filters on that status, and `chat.demo_url` is written solely by the
+  // publication workflow's ready commit — so neither can surface a version
+  // that is still uploading or that failed. `latestGameVersion.status` rides
+  // along so the UI can tell "publishing", "ready", and "failed" apart.
   const [messages, latestGameVersion] = await Promise.all([
     getMessages({ chatId, clerkUserId: userId }),
     getLatestGameVersion({ chatId, clerkUserId: userId }),

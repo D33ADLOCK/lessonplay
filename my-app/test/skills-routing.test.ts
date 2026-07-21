@@ -5,13 +5,28 @@ import { REQUIRED_SKILLS, SYSTEM_PROMPT } from '@/lib/agent/skills'
 describe('agent skill routing', () => {
   it('uses one sequential game creator instead of separate planner and builder agents', () => {
     expect(REQUIRED_SKILLS).not.toContain('chemistry-concept-planner')
-    expect(REQUIRED_SKILLS).toContain('designing-one-button-games')
-    expect(REQUIRED_SKILLS).toContain('implementing-gameplay-invariants')
-    expect(REQUIRED_SKILLS).toContain('evaluating-gameplay-balance')
-    expect(REQUIRED_SKILLS).toContain('maximizing-game-feel')
     expect(REQUIRED_SKILLS).toContain('chemquest-lab-game')
     expect(SYSTEM_PROMPT).toContain('You are one agent with one sequential job')
     expect(SYSTEM_PROMPT).toContain('Do not act like separate planner and builder agents')
+  })
+
+  it('advertises only the chemistry skills the two lab engines can actually build', () => {
+    // The runtime ships exactly two project kinds, sandbox-lab and
+    // experiment-lab, so the agent must not be offered archetypes it has no
+    // path to publish.
+    expect([...REQUIRED_SKILLS].sort()).toEqual([
+      'chemquest-lab-game',
+      'discovery-game-planner',
+      'experiment-lab-game',
+    ])
+  })
+
+  it('advertises the discovery planner so the agent can find the plan-first step', () => {
+    // The planner is the documented first half of the discovery flow. Shipping
+    // it to the skills directory without listing it here would leave it
+    // loadable but invisible.
+    expect(REQUIRED_SKILLS).toContain('discovery-game-planner')
+    expect(SYSTEM_PROMPT).toContain('load\ndiscovery-game-planner first')
   })
 
   it('requires the agent to plan first and stop before implementation', () => {

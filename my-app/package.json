@@ -12,6 +12,7 @@
     "db:migrate": "pnpm exec tsx lib/db/migrate.ts",
     "db:studio": "drizzle-kit studio",
     "db:push": "drizzle-kit push",
+    "db:reset": "pnpm exec tsx scripts/reset-data.ts",
     "test": "vitest run"
   },
   "dependencies": {

@@ -20,14 +20,16 @@ backend and product workflow, but portions of the original scaffolding remain.
 abagames/claude-one-button-game-creation
 --------------------------------------------------------------------------------
 
-The game-design and validation skills under `.agents/skills/` (mirrored to
-`.claude/skills/` and `my-app/skills/`), together with the GA validation harness
-under `scripts/`, were adapted from:
+Earlier revisions of this repository carried one-button game-design skills and a
+genetic-algorithm balance harness adapted from:
 
     https://github.com/abagames/claude-one-button-game-creation
 
     Copyright abagames.
 
+Those skills and that harness were removed when the product narrowed to
+chemistry, so no code derived from that project remains in the current tree. The
+attribution is retained here because it applies to this repository's history.
 See that project's LICENSE for its terms.
 
 --------------------------------------------------------------------------------

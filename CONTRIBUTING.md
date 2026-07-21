@@ -7,10 +7,9 @@ repository running and what a good contribution looks like.
 
 ```text
 my-app/       LessonPlay Next.js product
-packages/     Shared Learn Loop engine and UI (@learn-loop/core)
+packages/     Shared Learn Loop engine and lab UI (@learn-loop/core)
 games/        Minimal chemistry-lab reference template
-scripts/      Game validation and development utilities
-.agents/      Reusable game-design and implementation skills
+.agents/      Chemistry game-design and implementation skills
 ```
 
 `AGENTS.md` is a symlink to `CLAUDE.md`, so Claude Code and Codex read the same
@@ -46,6 +45,21 @@ cd my-app && pnpm test
 Note that `my-app` is intentionally not part of the root npm workspaces, so
 `npm test` at the root does not cover it. Run its suite separately.
 
+## Resetting data
+
+To return a deployment to a clean slate — empty tables and an empty bucket:
+
+```bash
+cd my-app
+pnpm db:reset               # dry run: reports what would be deleted
+pnpm db:reset --yes         # actually delete, after typing the DB host to confirm
+pnpm db:reset --yes --keep-storage
+```
+
+It purges R2 **before** truncating Postgres, because the database holds the only
+record of which objects exist. Truncating first would orphan every file in the
+bucket with nothing left to say what to delete.
+
 ## Generated games
 
 Generated games are working artifacts and are **not** committed. Only
@@ -53,19 +67,19 @@ Generated games are working artifacts and are **not** committed. Only
 template. If your work produces a game under `games/<slug>/`, remove it before
 committing.
 
-New one-button games are validated with the GA harness:
-
-```bash
-node scripts/check_generated_game.js games/<slug> --no-ga   # static checks
-node scripts/check_generated_game.js games/<slug>           # full gate
-```
+Games are validated at publish time, not by a separate command: the publish gate
+runs `validateExperimentMission` or `validateSandboxLabMission` and solves the
+game to prove it is winnable. A game the validator cannot solve is refused.
 
 ## Skill files must stay in sync
 
 Runtime skills are read by the agent from `process.cwd()/skills`. The copies in
 `.agents/skills/`, `.claude/skills/`, and `my-app/skills/` must remain
-byte-identical. Developer-only orchestration skills, such as `chapter-to-game`,
-live only in `.agents/skills/` and `.claude/skills/`.
+byte-identical.
+
+A skill is only visible to the agent if it is listed in `REQUIRED_SKILLS`
+(`my-app/lib/agent/skills.ts`). Adding a skill directory without adding it there
+ships a skill the agent never learns exists.
 
 ## Pull requests
 

@@ -3,9 +3,16 @@
 [![CI](https://github.com/D33ADLOCK/lessonplay/actions/workflows/ci.yml/badge.svg)](https://github.com/D33ADLOCK/lessonplay/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**Turn any lesson into a playable game.**
+**Give it a chemistry chapter. Get a playable lab.**
 
-LessonPlay is an AI-assisted educational-game studio for teachers and educational creators. Describe a concept or textbook chapter, choose a focused game idea, and follow the build from conversation to a playable, published experience.
+LessonPlay is an AI-assisted chemistry-game studio for teachers and educational creators. Hand it a chapter, a textbook activity, or a single concept, and it plans an interactive lab that teaches it — then builds and publishes that lab from the same conversation.
+
+Every game is one of two lab surfaces, and neither is a quiz:
+
+- **ExperimentLab** — a discovery bench. The learner applies tools to unknown samples, watches what happens, records readings, and reasons out which category each sample belongs to. Concept names stay hidden until after a correct call, so the discovery comes before the vocabulary.
+- **ChemQuest Lab** — a guided investigation. A staged lab procedure where each step is a real choice of material and tool, ending in an evidence-backed conclusion.
+
+Games are only published if the engine can *prove* they are winnable — a game the validator cannot solve is refused, not shipped.
 
 The product application lives in [`my-app/`](my-app/). Its [README](my-app/README.md) covers product capabilities, architecture, setup, limitations, and the portfolio launch plan.
 
@@ -15,10 +22,9 @@ The product application lives in [`my-app/`](my-app/). Its [README](my-app/READM
 
 ```text
 my-app/       LessonPlay Next.js product
-packages/     Shared Learn Loop engine and UI
-games/        Minimal current chemistry-lab starter
-scripts/      Game validation and development utilities
-.agents/      Reusable game-design and implementation skills
+packages/     Shared Learn Loop engine and lab UI
+games/        Minimal chemistry-lab reference template
+.agents/      Chemistry game-design and implementation skills
 ```
 
 ## Run LessonPlay
@@ -53,15 +59,17 @@ pnpm test
 pnpm build
 ```
 
-## Game-creation system
+## How a game gets made
 
-LessonPlay combines several constrained generation paths:
+The agent runs one sequential job: plan the lab, then build it from that plan.
 
-- self-contained arcade mini-games;
-- Learn Loop chapter games using shared engine and UI packages;
-- ChemQuest chemistry investigations using a fixed mobile lab template.
+1. **Plan.** From a chapter or concept, it picks a single atomic idea and decides which lab surface fits — a discovery bench or a guided investigation — then stops for your approval.
+2. **Build.** It authors the game as *data*, not hand-written UI: an `ExperimentDefinition` of samples, tools, and rules, or a set of ChemQuest missions. The shared viewport renders it.
+3. **Gate.** Publication runs the matching validator, which solves the game to prove it is winnable and rejects anything railed, brute-forceable, or leaking the answer in its own observation text.
 
-Reusable skills under [`.agents/skills/`](.agents/skills/) define design, educational accuracy, gameplay invariants, balance, and implementation rules. The only checked-in game folder is [`games/chemistry-lab-bench/`](games/chemistry-lab-bench/), a minimal consumer of the same `@learn-loop/core` engine and `SandboxLabViewport` used by generated ChemQuest games. Generated and showcase games are published artifacts rather than repository source.
+Skills under [`.agents/skills/`](.agents/skills/) define the pedagogy and the authoring contracts. The planner deliberately never names engine ids, so a plan cannot over-promise a capability the engine lacks — an over-ambitious plan simply fails the build-time gate.
+
+The only checked-in game folder is [`games/chemistry-lab-bench/`](games/chemistry-lab-bench/), a minimal consumer of `@learn-loop/core`. Generated games are published artifacts rather than repository source.
 
 ## Status
 
@@ -77,4 +85,4 @@ For security issues, follow [`SECURITY.md`](SECURITY.md) rather than opening a p
 
 Licensed under the [Apache License 2.0](LICENSE).
 
-The product application began from Vercel's Apache-2.0-licensed v0 clone example. Game-design skills and the validation harness were adapted from [`abagames/claude-one-button-game-creation`](https://github.com/abagames/claude-one-button-game-creation). See [`NOTICE`](NOTICE) for full attribution.
+The product application began from Vercel's Apache-2.0-licensed v0 clone example. Earlier revisions also carried one-button game-design skills and a GA balance harness adapted from [`abagames/claude-one-button-game-creation`](https://github.com/abagames/claude-one-button-game-creation), removed when the product narrowed to chemistry. See [`NOTICE`](NOTICE) for full attribution.

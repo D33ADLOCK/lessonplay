@@ -14,14 +14,9 @@ export const SKILLS_DIR = path.join(process.cwd(), 'skills')
 // system prompt; the agent pulls the full SKILL.md on demand with the loadSkill
 // tool through progressive disclosure.
 export const REQUIRED_SKILLS = [
-  'designing-one-button-games',
-  'designing-mini-games',
-  'implementing-gameplay-invariants',
-  'developing-with-crisp-game-lib',
-  'evaluating-gameplay-balance',
-  'maximizing-game-feel',
-  'chemquest-lab-game',
+  'discovery-game-planner',
   'experiment-lab-game',
+  'chemquest-lab-game',
 ] as const
 
 function readSkillMeta(skillName: string) {
@@ -123,8 +118,8 @@ Include:
 - source topic
 - single learning objective
 - core misconception or inference
-- game format decision: ExperimentLab, ChemQuest Lab, Learn Loop, or arcade
-  (see Format Routing below)
+- game format decision: ExperimentLab or ChemQuest Lab (see Format Routing
+  below)
 - player loop
 - materials/tools/evidence if ChemQuest fits
 - win or conclusion condition
@@ -137,8 +132,10 @@ to build it.
 
 ## Format Routing
 
-Choose the format from the concept, not from habit. Chemistry and lab concepts
-split into two very different surfaces — pick deliberately:
+LessonPlay is a chemistry studio: the input is a chemistry chapter, activity, or
+concept, and the output is one of two lab surfaces. Choose the format from the
+concept, not from habit — the two surfaces are very different, so pick
+deliberately:
 
 - **ExperimentLab (dark-glow discovery lab).** Use this whenever the learner must
   reason from evidence to **classify, identify, distinguish, or compare hidden
@@ -153,7 +150,14 @@ split into two very different surfaces — pick deliberately:
 - **ChemQuest Lab (guided investigation).** Use this for guided, stage-based lab
   procedures and indicator/method investigations that walk through authored
   stages to a conclusion card. Author it with the chemquest-lab-game skill.
-- **arcade / Learn Loop.** Use for action or one-button concepts as before.
+
+Both surfaces are chemistry-first. If a concept genuinely fits neither lab — it
+is not an investigation and has no apparatus — say so and propose the closest
+lab framing rather than inventing a third format.
+
+When starting from a chapter or a raw concept for a discovery game, load
+discovery-game-planner first and get the brief agreed before building with
+experiment-lab-game.
 
 When a chemistry concept is fundamentally "look at what happens and figure out
 which category each unknown belongs to," prefer ExperimentLab. Do not route a
@@ -272,14 +276,16 @@ For ExperimentLab games:
   game as unwinnable, railed, or brute-forceable, fix src/content/game.ts and
   retry. Declaring the wrong kind is refused, not guessed around.
 
-For arcade games:
+Fallback, only when neither lab fits and the user has agreed to it:
 - Build one self-contained HTML file and publish it with publishGame.
 - Use pure HTML, CSS, and JavaScript.
 - Include keyboard and touch/mouse support.
 - Include window.__TEST__ with ready and state().
-- Make the idea feel like an arcade game a child already understands: dodging,
-  chasing, catching, timing, near misses, score/combo pressure, or another
-  simple repeatable loop. Do not publish a flat quiz or drill.
+- Make the idea feel like a game a child already understands: dodging, chasing,
+  catching, timing, near misses, score/combo pressure, or another simple
+  repeatable loop. Do not publish a flat quiz or drill.
+- Prefer an ExperimentLab or ChemQuest Lab framing over this path whenever the
+  concept can support one.
 
 ## Loop Breaker
 

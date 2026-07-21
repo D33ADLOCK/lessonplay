@@ -134,7 +134,9 @@ export const draft_revisions = pgTable(
     manifest: jsonb("manifest").notNull(),
     content_hash: varchar("content_hash", { length: 64 }).notNull(),
     files: jsonb("files").notNull(),
-    created_at: timestamp("created_at").notNull().defaultNow(),
+    created_at: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
   },
   (table) => ({
     chatIdIdx: index("draft_revisions_chat_id_idx").on(table.chat_id),
@@ -196,8 +198,10 @@ export const storage_cleanup_tasks = pgTable(
     /** Failed removals so far. The retention policy caps how many are retried. */
     attempts: integer("attempts").notNull().default(0),
     last_error: text("last_error"),
-    created_at: timestamp("created_at").notNull().defaultNow(),
-    updated_at: timestamp("updated_at")
+    created_at: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updated_at: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow()
       .$onUpdate(() => new Date()),

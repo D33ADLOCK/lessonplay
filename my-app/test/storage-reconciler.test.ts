@@ -75,12 +75,12 @@ function createFakeCatalog({
   liveChatIds = [] as string[],
   attachmentKeysByChat = {} as Record<string, string[]>,
   abandoned = [] as Array<{ versionId: string; chatId: string; objectKeys: string[] }>,
-  onListLiveChatIds,
+  onReadLiveChats,
 }: {
   liveChatIds?: string[]
   attachmentKeysByChat?: Record<string, string[]>
   abandoned?: Array<{ versionId: string; chatId: string; objectKeys: string[] }>
-  onListLiveChatIds?: () => void
+  onReadLiveChats?: () => void
 } = {}) {
   const clearedDraftChatIds: string[] = []
   const clearedAbandonedVersionIds: string[] = []
@@ -91,9 +91,12 @@ function createFakeCatalog({
     async listChatAttachmentKeys(chatId) {
       return attachmentKeysByChat[chatId] ?? []
     },
-    async listLiveChatIds() {
-      onListLiveChatIds?.()
-      return [...live]
+    async hasLiveChats() {
+      return live.length > 0
+    },
+    async filterLiveChatIds(chatIds) {
+      onReadLiveChats?.()
+      return chatIds.filter((chatId) => live.includes(chatId))
     },
     async listAbandonedPublicationObjects() {
       return abandonedRecords.map((record) => ({ ...record }))
@@ -484,7 +487,7 @@ describe('StorageReconciler.reconcile', () => {
     // the old snapshot-then-list ordering lost.
     const { catalog, live } = createFakeCatalog({
       liveChatIds: [LIVE_CHAT_ID],
-      onListLiveChatIds: () => callLog.push('liveChats'),
+      onReadLiveChats: () => callLog.push('liveChats'),
     })
     fake.duringList(() => {
       callLog.push('list')
@@ -549,7 +552,7 @@ describe('StorageReconciler.reconcile', () => {
 
     expect(outcome.sweepAborted).toBe(true)
     expect(outcome.sweepAbortReason).toMatch(/no live chats/i)
-    expect(outcome.liveChatCount).toBe(0)
+    expect(outcome.liveChatsPresent).toBe(false)
 
     // Nothing was inferred to be an orphan...
     for (const key of orphanKeys) {

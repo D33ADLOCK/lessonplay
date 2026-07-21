@@ -9,12 +9,14 @@
 
 import "server-only";
 
-import { and, eq, isNotNull, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
 
-import type {
-  StorageCleanupJournal,
-  StorageObjectClass,
-  StorageReconcilerCatalog,
+import {
+  isRetainedObjectKey,
+  type ChatStorageInventory,
+  type StorageCleanupJournal,
+  type StorageObjectClass,
+  type StorageReconcilerCatalog,
 } from "@/lib/storage-reconciler";
 import db, { type Database } from "./connection";
 import {
@@ -31,6 +33,56 @@ function requireDb(): Database {
   }
 
   return db;
+}
+
+/**
+ * Atomically remove a chat and preserve every object key needed for cleanup.
+ * The cleanup rows deliberately have no chat foreign key, so they survive the
+ * chat cascade and become visible at the same commit as the deletion.
+ */
+export async function deleteChatAndEnqueueStorageCleanup({
+  id,
+  clerkUserId,
+  inventory,
+}: {
+  id: string;
+  clerkUserId: string;
+  inventory: ChatStorageInventory;
+}) {
+  try {
+    return await requireDb().transaction(async (tx) => {
+      const [deleted] = await tx
+        .delete(chats)
+        .where(and(eq(chats.id, id), eq(chats.clerk_user_id, clerkUserId)))
+        .returning({ id: chats.id });
+
+      if (!deleted) {
+        return undefined;
+      }
+
+      const cleanupObjects = inventory.objects.filter(
+        (object) => !isRetainedObjectKey(object.objectKey),
+      );
+
+      if (cleanupObjects.length > 0) {
+        await tx
+          .insert(storage_cleanup_tasks)
+          .values(
+            cleanupObjects.map((object) => ({
+              chat_id: inventory.chatId,
+              object_key: object.objectKey,
+              object_class: object.objectClass,
+            })),
+          )
+          .onConflictDoNothing({ target: storage_cleanup_tasks.object_key });
+      }
+
+      return deleted;
+    });
+  } catch (error) {
+    console.error("Failed to delete chat and enqueue storage cleanup");
+    throw error;
+  }
 }
 
 /** The journal, backed by the `storage_cleanup_tasks` table. */
@@ -131,8 +183,28 @@ export function createDatabaseStorageReconcilerCatalog(): StorageReconcilerCatal
       return rows.map((row) => row.objectKey);
     },
 
-    async listLiveChatIds() {
-      const rows = await requireDb().select({ id: chats.id }).from(chats);
+    async hasLiveChats() {
+      // `EXISTS`-shaped on purpose: the answer is only ever "is the database
+      // telling us anything at all", so stop at the first row rather than
+      // count — or worse, list — a growing table.
+      const rows = await requireDb()
+        .select({ id: chats.id })
+        .from(chats)
+        .limit(1);
+
+      return rows.length > 0;
+    },
+
+    async filterLiveChatIds(chatIds) {
+      if (chatIds.length === 0) {
+        return [];
+      }
+
+      const rows = await requireDb()
+        .select({ id: chats.id })
+        .from(chats)
+        .where(inArray(chats.id, chatIds));
+
       return rows.map((row) => row.id);
     },
 

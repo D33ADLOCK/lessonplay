@@ -69,7 +69,7 @@ export async function POST(request: NextRequest) {
       retriedCount: outcome.retried.deleted.length,
       sweptAbandonedVersionIds: outcome.sweptAbandonedVersionIds,
       scannedKeys: outcome.scannedKeys,
-      liveChatCount: outcome.liveChatCount,
+      liveChatsPresent: outcome.liveChatsPresent,
       // The safety valves report themselves: a sweep that declined to run, an
       // ownership check that rejected a recorded key, or a pass that stopped at
       // the deletion ceiling are all anomalies an operator needs to see.

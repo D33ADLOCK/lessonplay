@@ -13,7 +13,10 @@ import {
   type LearnLoopSourceSnapshot,
 } from './learn-loop-source-persistence'
 import { getDefaultPublicationWorkflow } from './publication-store-db'
-import type { PublicationWorkflow } from './publication-workflow'
+import {
+  PublicationArtifactError,
+  type PublicationWorkflow,
+} from './publication-workflow'
 import { PROJECT_KINDS, type ProjectKind } from './project-contract.mjs'
 import { createSkillTools } from './tools/skills/loadSkillTool'
 
@@ -132,14 +135,32 @@ export function createGameTools({
           draftRevisionId: revision.revisionId,
           contentHash: revision.contentHash,
           produceArtifact: async () => {
-            snapshot = await persistLearnLoopSourceDraft({ revision })
+            // Persist the immutable revision before bundling so a build failure
+            // still leaves a source checkpoint. Its stable id makes retries
+            // overwrite the same keys instead of leaking a fresh snapshot.
+            snapshot = await persistLearnLoopSourceDraft({
+              revision,
+              snapshotId: revision.revisionId,
+            })
+
+            // Everything this attempt has written to storage, so an attempt
+            // that never lands can be reconciled instead of leaking objects.
+            const writtenObjectKeys = [
+              ...snapshot.files.map((file) => file.key),
+              snapshot.manifestKey,
+            ]
 
             let html: string
-
             try {
               html = await bundleLearnLoopDraft({ revision, title })
             } catch (error) {
-              throw new Error(formatLearnLoopBuildError(error))
+              // The snapshot above is already in the bucket. Carrying its keys
+              // on the error is the only way the workflow learns they exist —
+              // no version row was created, so nothing else can name them.
+              throw new PublicationArtifactError(
+                formatLearnLoopBuildError(error),
+                { abandonedObjectKeys: writtenObjectKeys, cause: error },
+              )
             }
 
             return {
@@ -147,12 +168,7 @@ export function createGameTools({
               sourceSnapshotId: snapshot.snapshotId,
               sourceManifestKey: snapshot.manifestKey,
               sourceManifestUrl: snapshot.manifestUrl,
-              // Everything this attempt wrote to storage, so an attempt that
-              // never lands can be reconciled instead of leaking objects.
-              abandonedObjectKeys: [
-                ...snapshot.files.map((file) => file.key),
-                snapshot.manifestKey,
-              ],
+              abandonedObjectKeys: writtenObjectKeys,
             }
           },
         })

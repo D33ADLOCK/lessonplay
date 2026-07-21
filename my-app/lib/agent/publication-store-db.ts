@@ -20,7 +20,9 @@ import {
   markPublicationFailed,
   markPublicationUploading,
 } from '@/lib/db/queries'
+import { createDatabaseStorageCleanupJournal } from '@/lib/db/storage-cleanup'
 import { uploadGameHtml } from '@/lib/storage'
+import { classifyObjectKey } from '@/lib/storage-reconciler'
 import {
   createPublicationWorkflow,
   isPublicationStatus,
@@ -114,6 +116,26 @@ export function createDatabasePublicationStore(): PublicationStore {
 
     markFailed(input) {
       return markPublicationFailed(input)
+    },
+
+    async recordAbandonedObjects({ chatId, objectKeys }) {
+      // There is no version row to hang these on, so they go straight into the
+      // cleanup journal — the same queue the reconciler already drains. That
+      // makes the orphans deletable without inventing a placeholder version
+      // whose `html` would be a lie and whose `failed` status would invite a
+      // resume into an upload of nothing.
+      const entries = objectKeys.flatMap((objectKey) => {
+        const classified = classifyObjectKey(objectKey)
+
+        // An unclassifiable key has no retention policy behind it, so
+        // enqueueing it would ask the sweep to delete something it cannot
+        // reason about.
+        return classified
+          ? [{ chatId, objectKey, objectClass: classified.objectClass }]
+          : []
+      })
+
+      await createDatabaseStorageCleanupJournal().enqueue(entries)
     },
 
     async getPlayableVersion({ chatId, clerkUserId }) {

@@ -269,7 +269,8 @@ export type ReconciliationOutcome = {
   /** Recorded abandoned keys that failed the ownership check. */
   skippedAbandonedObjectKeys: SkippedAbandonedObject[]
   scannedKeys: number
-  liveChatCount: number
+  /** Whether the database reported any chat at all. False aborts the sweep. */
+  liveChatsPresent: boolean
   /** True when the orphan sweep declined to run at all. */
   sweepAborted: boolean
   sweepAbortReason: string | null
@@ -302,8 +303,18 @@ export type ReconcilerStorage = {
 export type StorageReconcilerCatalog = {
   /** Attachment object keys for a chat. Must be read before the row cascades. */
   listChatAttachmentKeys(chatId: string): Promise<string[]>
-  /** Every chat that still exists. Anything else is an orphan. */
-  listLiveChatIds(): Promise<string[]>
+  /**
+   * Whether any chat exists at all. `false` reads as "the database is empty or
+   * unreachable", never as "the whole bucket is garbage".
+   */
+  hasLiveChats(): Promise<boolean>
+  /**
+   * Which of `chatIds` still exist. Anything else is an orphan. The membership
+   * test is pushed into the database and scoped to the chats a sweep actually
+   * found objects for, so a growing `chats` table is never materialised in
+   * application memory.
+   */
+  filterLiveChatIds(chatIds: string[]): Promise<string[]>
   listAbandonedPublicationObjects(options: { limit: number }): Promise<
     Array<{ versionId: string; chatId: string; objectKeys: string[] }>
   >
@@ -723,18 +734,25 @@ export function createStorageReconciler({
         }
       }
 
-      const liveChatIds = new Set(await catalog.listLiveChatIds())
+      // Liveness is asked only about the chats this walk actually found objects
+      // for, so the question stays proportional to the bucket rather than to
+      // the `chats` table.
+      const candidateChatIds = [...new Set(candidates.map((candidate) => candidate.chatId))]
+      const liveChatsPresent = await catalog.hasLiveChats()
 
-      // An empty live set is overwhelmingly more likely to be a misconfigured
+      // Zero live chats is overwhelmingly more likely to be a misconfigured
       // `POSTGRES_URL`, a replica mid-migration, or a pooler fault than it is
       // to mean "every object in the bucket is garbage". Refuse to infer
       // anything from it. Stages 1 and 2 above are unaffected: their work is
       // explicitly recorded, not inferred, so an install whose last chat was
       // just deleted still finishes that deletion.
-      const sweepAbortReason =
-        liveChatIds.size === 0
-          ? 'no live chats reported; refusing to treat the whole bucket as orphaned'
-          : null
+      const sweepAbortReason = liveChatsPresent
+        ? null
+        : 'no live chats reported; refusing to treat the whole bucket as orphaned'
+
+      const liveChatIds = sweepAbortReason
+        ? new Set<string>()
+        : new Set(await catalog.filterLiveChatIds(candidateChatIds))
 
       let skippedYoungObjects = 0
       let deletionCapReached = false
@@ -782,7 +800,7 @@ export function createStorageReconciler({
         sweptAbandonedVersionIds,
         skippedAbandonedObjectKeys,
         scannedKeys: scanned.size,
-        liveChatCount: liveChatIds.size,
+        liveChatsPresent,
         sweepAborted: sweepAbortReason !== null,
         sweepAbortReason,
         skippedYoungObjects,

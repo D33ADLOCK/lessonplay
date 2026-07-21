@@ -66,7 +66,9 @@ export const PUBLICATION_TRANSITIONS: Record<
 > = {
   pending: ['validating', 'failed'],
   validating: ['uploading', 'failed'],
-  uploading: ['ready', 'failed'],
+  // Re-entering `uploading` is the idempotent recovery path after a process
+  // stopped between recording the built artifact and committing it ready.
+  uploading: ['uploading', 'ready', 'failed'],
   // A retry re-enters the machine at the step that failed, so completed work
   // (an already-built bundle) is not repeated.
   failed: ['validating', 'uploading'],
@@ -244,6 +246,36 @@ export type PublicationStore = {
     chatId: string
     clerkUserId: string
   }): Promise<PublicationAttempt | undefined>
+
+  /**
+   * Record storage keys written by an attempt that failed before it ever had a
+   * row to hang them on. Without this, objects written inside `produceArtifact`
+   * are invisible to every reconciliation path — `listAbandonedPublicationObjects`
+   * reads `game_versions`, and there is no version to read.
+   */
+  recordAbandonedObjects(input: {
+    chatId: string
+    objectKeys: string[]
+  }): Promise<void>
+}
+
+/**
+ * Thrown by `produceArtifact` when it fails *after* writing to storage. The
+ * keys travel with the error because that is the only moment anything knows
+ * they exist: no version row has been created yet, and the workflow cannot
+ * discover them by any other means.
+ */
+export class PublicationArtifactError extends Error {
+  readonly abandonedObjectKeys: string[]
+
+  constructor(
+    message: string,
+    options: { abandonedObjectKeys: string[]; cause?: unknown },
+  ) {
+    super(message, { cause: options.cause })
+    this.name = 'PublicationArtifactError'
+    this.abandonedObjectKeys = options.abandonedObjectKeys
+  }
 }
 
 /** What the validating step produced. */
@@ -373,6 +405,24 @@ export function createPublicationWorkflow({
             failureReason,
             abandonedObjectKeys,
           })
+        } else if (abandonedObjectKeys.length > 0) {
+          // The attempt died before a row existed, so `markFailed` has nothing
+          // to write to. The keys still have to be recorded somewhere durable
+          // or the objects they name are orphaned with no trace at all.
+          try {
+            await store.recordAbandonedObjects({
+              chatId: request.chatId,
+              objectKeys: abandonedObjectKeys,
+            })
+          } catch (recordError) {
+            // Best effort by construction: the caller is already being told
+            // the publish failed, and losing the record must not replace that
+            // failure with a different one.
+            console.error(
+              'Failed to record abandoned publication objects',
+              recordError,
+            )
+          }
         }
 
         return {
@@ -399,6 +449,12 @@ export function createPublicationWorkflow({
         try {
           artifact = await request.produceArtifact()
         } catch (error) {
+          // A producer that already wrote objects reports them on the error;
+          // `fail` is what turns them into a durable cleanup record.
+          if (error instanceof PublicationArtifactError) {
+            abandonedObjectKeys = error.abandonedObjectKeys
+          }
+
           return fail('validating', error)
         }
 
@@ -466,11 +522,34 @@ export function createPublicationWorkflow({
       // --- resume -----------------------------------------------------------
       assertPublicationTransition(state, 'uploading')
       state = 'uploading'
-      await store.markUploading({
+      const rearmed = await store.markUploading({
         versionId: existing.versionId,
         chatId: request.chatId,
         clerkUserId: request.clerkUserId,
       })
+
+      if (!rearmed) {
+        const current = await store.findAttemptByIdempotencyKey({
+          chatId: request.chatId,
+          clerkUserId: request.clerkUserId,
+          idempotencyKey,
+        })
+
+        if (current?.status === 'ready' && current.demoUrl) {
+          return {
+            status: 'ready',
+            versionId: current.versionId,
+            demoUrl: current.demoUrl,
+            idempotencyKey,
+            resumed: true,
+          }
+        }
+
+        return fail(
+          'uploading',
+          new Error('Publication attempt could not be re-armed for upload'),
+        )
+      }
 
       return uploadAndCommit({
         versionId: existing.versionId,
@@ -529,6 +608,10 @@ export function createPublicationWorkflow({
 export type InMemoryPublicationStore = PublicationStore & {
   listVersions(chatId: string): Promise<PublicationAttempt[]>
   listAbandonedAttempts(): Promise<AbandonedPublicationAttempt[]>
+  /** Keys recorded by attempts that failed before they had a row. */
+  listRowlessAbandonedObjects(): Promise<
+    Array<{ chatId: string; objectKey: string }>
+  >
 }
 
 /**
@@ -539,6 +622,7 @@ export type InMemoryPublicationStore = PublicationStore & {
 export function createInMemoryPublicationStore(): InMemoryPublicationStore {
   const versions = new Map<string, PublicationAttempt>()
   const failedAt = new Map<string, string>()
+  const rowlessAbandoned: Array<{ chatId: string; objectKey: string }> = []
   let sequence = 0
 
   const byChat = (chatId: string) =>
@@ -612,6 +696,18 @@ export function createInMemoryPublicationStore(): InMemoryPublicationStore {
       return byChat(chatId)
         .reverse()
         .find((version) => isPlayablePublication(version.status))
+    },
+
+    async recordAbandonedObjects({ chatId, objectKeys }) {
+      for (const objectKey of objectKeys) {
+        if (!rowlessAbandoned.some((entry) => entry.objectKey === objectKey)) {
+          rowlessAbandoned.push({ chatId, objectKey })
+        }
+      }
+    },
+
+    async listRowlessAbandonedObjects() {
+      return rowlessAbandoned.map((entry) => ({ ...entry }))
     },
 
     async listVersions(chatId) {

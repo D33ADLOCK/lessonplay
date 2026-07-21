@@ -416,7 +416,7 @@ export async function addGameVersion({
   clerkUserId,
   title,
   html,
-  status = PLAYABLE_PUBLICATION_STATUS,
+  status,
   idempotencyKey,
   draftRevisionId,
   demoUrl,
@@ -428,7 +428,7 @@ export async function addGameVersion({
   clerkUserId: string;
   title: string;
   html: string;
-  status?: PublicationStatus;
+  status: PublicationStatus;
   idempotencyKey?: string | null;
   draftRevisionId?: string | null;
   demoUrl?: string | null;
@@ -548,8 +548,15 @@ export async function getGameVersionByIdempotencyKey({
 }
 
 /**
- * Re-arm a failed attempt for another upload. Guarded so only a `failed` row
- * can be resumed — a landed publication is never reopened.
+ * Re-arm an unfinished attempt for another upload. Guarded to `failed` and
+ * `uploading` rows: the first is a retry, the second is a process that stopped
+ * mid-upload and is resuming. `ready` is absent on purpose — a landed
+ * publication is never reopened.
+ *
+ * Ownership is not re-checked here. The workflow is the only caller and it
+ * resolves the attempt through `getGameVersionByIdempotencyKey`, which already
+ * joins on the owning chat; the `chat_id` predicate below pins the update to
+ * that same chat.
  */
 export async function markPublicationUploading({
   versionId,
@@ -557,7 +564,6 @@ export async function markPublicationUploading({
 }: {
   versionId: string;
   chatId: string;
-  clerkUserId?: string;
 }) {
   try {
     const [version] = await requireDb()
@@ -686,7 +692,6 @@ export async function markPublicationFailed({
 }: {
   versionId: string;
   chatId: string;
-  clerkUserId?: string;
   failureReason: string;
   abandonedObjectKeys?: string[];
 }) {

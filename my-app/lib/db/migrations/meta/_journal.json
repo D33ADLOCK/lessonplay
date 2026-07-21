@@ -71,6 +71,13 @@
       "when": 1784551516900,
       "tag": "0009_familiar_rawhide_kid",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1784563276004,
+      "tag": "0010_clear_emma_frost",
+      "breakpoints": true
     }
   ]
 }

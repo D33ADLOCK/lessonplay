@@ -61,6 +61,7 @@ import {
   createInMemoryPublicationStore,
   createPublicationWorkflow,
   derivePublicationIdempotencyKey,
+  PublicationArtifactError,
   type UploadPublishedHtml,
 } from '@/lib/agent/publication-workflow'
 import { createGameTools } from '@/lib/agent/tools'
@@ -339,6 +340,35 @@ describe('publishLearnLoopGame', () => {
     expect(commitPublicationReady).not.toHaveBeenCalled()
   })
 
+  it('reuses the same source checkpoint when a bundle retry fails again', async () => {
+    const revision = await seedDraft([{ path: 'src/main.tsx', content: 'broken' }])
+    bundleLearnLoopDraft.mockRejectedValue(new Error('vite exploded'))
+    const tools = createGameTools({
+      chatId: CHAT_ID,
+      clerkUserId: USER_ID,
+      draftStore,
+    })
+
+    await tools.publishLearnLoopGame.execute({
+      title: 'Broken Lab',
+      kind: 'sandbox-lab',
+    })
+    await tools.publishLearnLoopGame.execute({
+      title: 'Broken Lab',
+      kind: 'sandbox-lab',
+    })
+
+    const paths = uploadTextObject.mock.calls.map(
+      ([input]) => (input as { path: string }).path,
+    )
+    expect(new Set(paths)).toEqual(
+      new Set([
+        `learn-loop-sources/${CHAT_ID}/${revision.revisionId}/src/main.tsx`,
+        `learn-loop-sources/${CHAT_ID}/${revision.revisionId}/manifest.json`,
+      ]),
+    )
+  })
+
   describe('tool boundary', () => {
     function parseInput(input: unknown) {
       const tools = createGameTools({
@@ -414,6 +444,47 @@ describe('PublicationWorkflow', () => {
       clerkUserId: USER_ID,
     })
     expect(playable).toMatchObject({ status: 'ready', demoUrl: DEMO_URL })
+  })
+
+  it('records storage keys written before a build failure, which has no version row to hold them', async () => {
+    const { workflow, store } = setup()
+    const produceArtifact = vi.fn(async () => {
+      throw new PublicationArtifactError('vite exploded', {
+        abandonedObjectKeys: [
+          `learn-loop-sources/${WORKFLOW_CHAT}/revision-1/src/main.tsx`,
+          `learn-loop-sources/${WORKFLOW_CHAT}/revision-1/manifest.json`,
+        ],
+      })
+    })
+
+    const result = await workflow.publish(publishInput({ produceArtifact }))
+
+    expect(result).toMatchObject({ status: 'failed', failedStage: 'validating' })
+    // No row exists to carry the keys, so without the rowless record the two
+    // objects already in the bucket would be unreachable by any cleanup path.
+    expect(result.status === 'failed' && result.versionId).toBeNull()
+    expect(await store.listVersions(WORKFLOW_CHAT)).toHaveLength(0)
+    expect(await store.listRowlessAbandonedObjects()).toEqual([
+      {
+        chatId: WORKFLOW_CHAT,
+        objectKey: `learn-loop-sources/${WORKFLOW_CHAT}/revision-1/src/main.tsx`,
+      },
+      {
+        chatId: WORKFLOW_CHAT,
+        objectKey: `learn-loop-sources/${WORKFLOW_CHAT}/revision-1/manifest.json`,
+      },
+    ])
+  })
+
+  it('does not record anything when the build fails before writing storage', async () => {
+    const { workflow, store } = setup()
+    const produceArtifact = vi.fn(async () => {
+      throw new Error('no draft to build')
+    })
+
+    await workflow.publish(publishInput({ produceArtifact }))
+
+    expect(await store.listRowlessAbandonedObjects()).toEqual([])
   })
 
   it('leaves an upload failure as failed, and never playable', async () => {
@@ -500,6 +571,70 @@ describe('PublicationWorkflow', () => {
     expect(await store.listAbandonedAttempts()).toEqual([])
   })
 
+  it('resumes an attempt interrupted while it was uploading', async () => {
+    const { workflow, store, upload } = setup()
+    const input = publishInput()
+    const idempotencyKey = derivePublicationIdempotencyKey({
+      chatId: input.chatId,
+      intent: input.intent,
+      draftRevisionId: input.draftRevisionId,
+      contentHash: input.contentHash,
+      title: input.title,
+    })
+    await store.createAttempt({
+      chatId: input.chatId,
+      clerkUserId: input.clerkUserId,
+      title: input.title,
+      html: '<html>already built</html>',
+      status: 'uploading',
+      idempotencyKey,
+      draftRevisionId: input.draftRevisionId,
+    })
+
+    const result = await workflow.publish(input)
+
+    expect(result).toMatchObject({ status: 'ready', resumed: true })
+    expect(input.produceArtifact).not.toHaveBeenCalled()
+    expect(upload).toHaveBeenCalledWith({
+      chatId: WORKFLOW_CHAT,
+      html: '<html>already built</html>',
+    })
+  })
+
+  it('does not upload when an existing attempt cannot be re-armed', async () => {
+    const baseStore = createInMemoryPublicationStore()
+    const upload = vi.fn<UploadPublishedHtml>(async () => ({ url: DEMO_URL }))
+    const input = publishInput()
+    const idempotencyKey = derivePublicationIdempotencyKey({
+      chatId: input.chatId,
+      intent: input.intent,
+      draftRevisionId: input.draftRevisionId,
+      contentHash: input.contentHash,
+      title: input.title,
+    })
+    await baseStore.createAttempt({
+      chatId: input.chatId,
+      clerkUserId: input.clerkUserId,
+      title: input.title,
+      html: '<html>already built</html>',
+      status: 'uploading',
+      idempotencyKey,
+      draftRevisionId: input.draftRevisionId,
+    })
+    const workflow = createPublicationWorkflow({
+      store: { ...baseStore, markUploading: vi.fn(async () => undefined) },
+      uploadHtml: upload,
+    })
+
+    const result = await workflow.publish(input)
+
+    expect(result).toMatchObject({
+      status: 'failed',
+      failureReason: expect.stringContaining('could not be re-armed'),
+    })
+    expect(upload).not.toHaveBeenCalled()
+  })
+
   it('returns the already-ready attempt instead of republishing it', async () => {
     const { workflow, store, upload } = setup()
     const produceArtifact = vi.fn(async () => ({ html: '<html>built</html>' }))
@@ -580,6 +715,7 @@ describe('PublicationWorkflow', () => {
     it('only allows monotonic progress through the active states', () => {
       expect(canPublicationTransition('pending', 'validating')).toBe(true)
       expect(canPublicationTransition('validating', 'uploading')).toBe(true)
+      expect(canPublicationTransition('uploading', 'uploading')).toBe(true)
       expect(canPublicationTransition('uploading', 'ready')).toBe(true)
       // No skipping validation or upload on the way to ready.
       expect(canPublicationTransition('pending', 'ready')).toBe(false)

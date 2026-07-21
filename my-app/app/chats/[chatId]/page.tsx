@@ -34,6 +34,10 @@ export default async function ChatDetailPage({
       .map((row) => readPersistedUIMessage(row.content, row.id))
       .filter((message): message is UIMessage => message !== null)
 
+    // Only `ready` versions are playable: `getLatestGameVersion` filters on
+    // that status, and `chat.demo_url` moves only in the publication
+    // workflow's ready commit, so the preview never points at a version that
+    // is mid-publish or failed.
     initialDemoUrl = latestGameVersion?.demoUrl ?? chat?.demoUrl ?? null
   }
 

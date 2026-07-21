@@ -12,31 +12,28 @@ vi.mock('@/lib/storage', () => ({
     uploadTextObject(input),
 }))
 
-import {
-  clearLearnLoopDraftFiles,
-  writeLearnLoopDraftFiles,
-} from '@/lib/agent/learn-loop-draft-store'
 import { persistLearnLoopSourceDraft } from '@/lib/agent/learn-loop-source-persistence'
+import { draftRevision } from './fixtures/learn-loop-drafts'
 
 const CHAT_ID = 'chat-source'
 
 describe('persistLearnLoopSourceDraft', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    clearLearnLoopDraftFiles(CHAT_ID)
   })
 
   it('uploads every draft file and a manifest to a versioned R2 prefix', async () => {
-    writeLearnLoopDraftFiles({
-      chatId: CHAT_ID,
-      files: [
+    const revision = await draftRevision(
+      [
         { path: 'src/main.tsx', content: 'import "./style.css"' },
         { path: 'src/style.css', content: 'body { margin: 0; }' },
       ],
-    })
+      'experiment-lab',
+      CHAT_ID,
+    )
 
     const snapshot = await persistLearnLoopSourceDraft({
-      chatId: CHAT_ID,
+      revision,
       snapshotId: 'snapshot-1',
     })
 
@@ -87,12 +84,13 @@ describe('persistLearnLoopSourceDraft', () => {
   })
 
   it('writes a manifest that references the uploaded source files', async () => {
-    writeLearnLoopDraftFiles({
-      chatId: CHAT_ID,
-      files: [{ path: 'src/content/missions.ts', content: 'export const missions = []' }],
-    })
+    const revision = await draftRevision(
+      [{ path: 'src/content/missions.ts', content: 'export const missions = []' }],
+      'sandbox-lab',
+      CHAT_ID,
+    )
 
-    await persistLearnLoopSourceDraft({ chatId: CHAT_ID, snapshotId: 'snapshot-2' })
+    await persistLearnLoopSourceDraft({ revision, snapshotId: 'snapshot-2' })
 
     const manifestCall = uploadTextObject.mock.calls.at(-1)?.[0] as { body: string }
     const manifest = JSON.parse(manifestCall.body)
@@ -113,8 +111,19 @@ describe('persistLearnLoopSourceDraft', () => {
   })
 
   it('rejects empty drafts', async () => {
+    const revision = await draftRevision(
+      [{ path: 'src/main.tsx', content: 'main' }],
+      'experiment-lab',
+      CHAT_ID,
+    )
+
     await expect(
-      persistLearnLoopSourceDraft({ chatId: CHAT_ID, snapshotId: 'snapshot-empty' }),
+      persistLearnLoopSourceDraft({
+        // A revision can never legally be empty; this proves persistence still
+        // refuses rather than writing an empty manifest.
+        revision: { ...revision, files: {} },
+        snapshotId: 'snapshot-empty',
+      }),
     ).rejects.toThrow(/no files/)
   })
 })

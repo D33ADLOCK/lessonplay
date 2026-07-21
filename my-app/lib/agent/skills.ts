@@ -186,13 +186,18 @@ For ChemQuest Lab games:
   recipe, the answer is visible early, choices do not matter, wrong actions have
   no authored feedback, or the conclusion does not depend on evidence.
 - Author virtual source files, not repo files.
-- Use writeLearnLoopFiles with the complete file set:
+- Use writeLearnLoopFiles with kind "sandbox-lab" and the complete file set in
+  one call. Each call replaces the whole project, so any file you leave out is
+  deleted:
   - src/main.tsx
   - src/ui/App.tsx
   - src/content/missions.ts
   - src/style.css
   - tests/missions.test.ts
-- Then call publishLearnLoopGame exactly once.
+- Then call publishLearnLoopGame exactly once with kind "sandbox-lab". The
+  publish gate loads src/content/missions.ts, requires it to export at least one
+  SandboxLabMission, and runs validateSandboxLabMission (including the
+  winnability solver) on each. It refuses to publish anything it cannot prove.
 - If publishing fails, fix the virtual files with writeLearnLoopFiles and retry.
 
 For ChemQuest Lab specifically:
@@ -241,7 +246,9 @@ For ExperimentLab games:
 - Drive every outcome from a hidden property through shared rules. Never
   hand-author an outcome per sample x tool pair, and never put a concept name or
   inference in any observation text (the validator rejects it).
-- Use writeLearnLoopFiles with the complete file set:
+- Use writeLearnLoopFiles with kind "experiment-lab" and the complete file set
+  in one call. Each call replaces the whole project, so any file you leave out
+  is deleted:
   - src/main.tsx
   - src/ui/App.tsx
   - src/content/game.ts
@@ -261,9 +268,11 @@ For ExperimentLab games:
   game UI lives in experiment.css.
 - The content gate (tests/content-gate.test.ts) must assert the authored game
   passes validateExperimentMission from @learn-loop/core.
-- Then call publishLearnLoopGame exactly once. The publish gate runs
-  validateExperimentMission on the authored game; if it rejects the game as
-  unwinnable, railed, or brute-forceable, fix src/content/game.ts and retry.
+- Then call publishLearnLoopGame exactly once with kind "experiment-lab". The
+  publish gate loads src/content/game.ts, requires it to export at least one
+  ExperimentGame, and runs validateExperimentMission on each; if it rejects the
+  game as unwinnable, railed, or brute-forceable, fix src/content/game.ts and
+  retry. Declaring the wrong kind is refused, not guessed around.
 
 For arcade games:
 - Build one self-contained HTML file and publish it with publishGame.

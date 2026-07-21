@@ -1,6 +1,23 @@
+import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+
+import { readGateChannelRequest, writeSealedReport } from './gate-channel.mjs'
+
+/**
+ * The Vite build evaluates generated modules, so this process is untrusted in
+ * exactly the way the extractor is: the draft can seize its streams and its
+ * exit code.
+ *
+ * Two consequences are handled here. First, "the build succeeded" is reported
+ * on the sealed channel, not on raw stdout, so a draft cannot announce a build
+ * it did not do. Second, the worker fingerprints the artifact it wrote and
+ * seals that digest with it — the parent re-hashes the file it actually reads,
+ * so a detached descendant that survives teardown and rewrites `bundle.html`
+ * after this process exits produces a mismatch and is refused rather than
+ * published.
+ */
 
 function assetPathFromHtmlReference(reference) {
   return reference.replace(/^\/+/, '').replace(/^\.\//, '')
@@ -146,13 +163,28 @@ async function main() {
 
   const html = await inlineBuiltAssets({ distDir })
   await writeFile(outputPath, html)
+
+  // Hashed from the bytes just written, as the last thing this process does.
+  return createHash('sha256').update(await readFile(outputPath)).digest('hex')
 }
 
-main()
-  .then(() => {
-    process.stdout.write(JSON.stringify({ ok: true }))
-  })
-  .catch((error) => {
-    process.stdout.write(JSON.stringify({ ok: false, error: formatBuildError(error) }))
+async function run() {
+  const request = await readGateChannelRequest()
+
+  if (!request) {
     process.exitCode = 1
-  })
+    return
+  }
+
+  try {
+    const artifactSha256 = await main()
+    writeSealedReport(request.key, { ok: true, artifactSha256 })
+  } catch (error) {
+    writeSealedReport(request.key, { ok: false, error: formatBuildError(error) })
+    process.exitCode = 1
+  }
+}
+
+run().catch(() => {
+  process.exitCode = 1
+})

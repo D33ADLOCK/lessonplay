@@ -8,29 +8,37 @@ import {
   listTempLearnLoopBuildDirs,
 } from '@/lib/agent/learn-loop-bundler'
 import {
-  clearLearnLoopDraftFiles,
-  writeLearnLoopDraftFiles,
-} from '@/lib/agent/learn-loop-draft-store'
+  EXPERIMENT_LAB_ENTRY_SOURCE,
+  draftRevision,
+} from './fixtures/learn-loop-drafts'
 
 const CHAT_ID = 'chat-bundler'
+
+/**
+ * These tests exercise module aliasing and temp-dir hygiene, not the publish
+ * gate — but the gate is fail-closed, so each draft still needs the declared
+ * kind's canonical entry to carry a real, valid game.
+ */
+const VALID_EXPERIMENT_ENTRY = {
+  path: 'src/content/game.ts',
+  content: EXPERIMENT_LAB_ENTRY_SOURCE(),
+}
 
 let tempParentDir: string
 
 describe('bundleLearnLoopDraft', () => {
   beforeEach(async () => {
-    clearLearnLoopDraftFiles(CHAT_ID)
     tempParentDir = await mkdtemp(path.join(os.tmpdir(), 'learn-loop-bundler-test-'))
   })
 
   afterEach(async () => {
-    clearLearnLoopDraftFiles(CHAT_ID)
     await rm(tempParentDir, { recursive: true, force: true })
   })
 
   it('bundles a React/Learn Loop draft into one inline HTML document', async () => {
-    writeLearnLoopDraftFiles({
-      chatId: CHAT_ID,
-      files: [
+    const revision = await draftRevision(
+      [
+        VALID_EXPERIMENT_ENTRY,
         {
           path: 'src/main.tsx',
           content: `
@@ -52,10 +60,12 @@ describe('bundleLearnLoopDraft', () => {
           content: '.test-app { color: rgb(12, 34, 56); }',
         },
       ],
-    })
+      'experiment-lab',
+      CHAT_ID,
+    )
 
     const html = await bundleLearnLoopDraft({
-      chatId: CHAT_ID,
+      revision,
       title: 'Mixture Mission',
       tempParentDir,
     })
@@ -70,9 +80,9 @@ describe('bundleLearnLoopDraft', () => {
   })
 
   it('bundles drafts that import the Learn Loop template package and styles', async () => {
-    writeLearnLoopDraftFiles({
-      chatId: CHAT_ID,
-      files: [
+    const revision = await draftRevision(
+      [
+        VALID_EXPERIMENT_ENTRY,
         {
           path: 'src/main.tsx',
           content: `
@@ -100,10 +110,12 @@ describe('bundleLearnLoopDraft', () => {
           `,
         },
       ],
-    })
+      'experiment-lab',
+      CHAT_ID,
+    )
 
     const html = await bundleLearnLoopDraft({
-      chatId: CHAT_ID,
+      revision,
       title: 'ChemQuest Alias Test',
       tempParentDir,
     })
@@ -117,9 +129,9 @@ describe('bundleLearnLoopDraft', () => {
   })
 
   it('bundles drafts that import the ExperimentLab viewport and dark-glow CSS', async () => {
-    writeLearnLoopDraftFiles({
-      chatId: CHAT_ID,
-      files: [
+    const revision = await draftRevision(
+      [
+        VALID_EXPERIMENT_ENTRY,
         {
           path: 'src/main.tsx',
           content: `
@@ -189,10 +201,12 @@ describe('bundleLearnLoopDraft', () => {
           `,
         },
       ],
-    })
+      'experiment-lab',
+      CHAT_ID,
+    )
 
     const html = await bundleLearnLoopDraft({
-      chatId: CHAT_ID,
+      revision,
       title: 'ExperimentLab Alias Test',
       tempParentDir,
     })
@@ -208,9 +222,8 @@ describe('bundleLearnLoopDraft', () => {
   })
 
   it('blocks publishing an ExperimentLab game the validator rejects', async () => {
-    writeLearnLoopDraftFiles({
-      chatId: CHAT_ID,
-      files: [
+    const revision = await draftRevision(
+      [
         {
           path: 'src/content/game.ts',
           content: `
@@ -259,11 +272,13 @@ describe('bundleLearnLoopDraft', () => {
         },
         { path: 'src/main.tsx', content: 'export {}' },
       ],
-    })
+      'experiment-lab',
+      CHAT_ID,
+    )
 
     await expect(
       bundleLearnLoopDraft({
-        chatId: CHAT_ID,
+        revision,
         title: 'Broken Experiment',
         tempParentDir,
       }),
@@ -272,13 +287,21 @@ describe('bundleLearnLoopDraft', () => {
   })
 
   it('cleans up the temp build directory when Vite fails', async () => {
-    writeLearnLoopDraftFiles({
-      chatId: CHAT_ID,
-      files: [{ path: 'src/main.tsx', content: 'export const broken = ' }],
-    })
+    const revision = await draftRevision(
+      [
+        VALID_EXPERIMENT_ENTRY,
+        { path: 'src/main.tsx', content: 'export const broken = ' },
+      ],
+      'experiment-lab',
+      CHAT_ID,
+    )
 
     await expect(
-      bundleLearnLoopDraft({ chatId: CHAT_ID, title: 'Broken', tempParentDir }),
+      bundleLearnLoopDraft({
+        revision,
+        title: 'Broken',
+        tempParentDir,
+      }),
     ).rejects.toThrow()
     await expect(listTempLearnLoopBuildDirs(tempParentDir)).resolves.toEqual([])
   })

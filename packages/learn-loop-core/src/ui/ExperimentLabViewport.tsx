@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import {
   isClassifyGoal,
@@ -6,6 +6,13 @@ import {
   type ExperimentVisual,
 } from "../model/experimentLab";
 import { Beaker } from "./Beaker";
+import {
+  cueForPhase,
+  cueForPredictionOutcome,
+  cueForVisual,
+  playCue,
+  type FeedbackCue,
+} from "./experimentLabFeedback";
 import {
   experimentLabThemeClasses,
   type ExperimentLabThemeInput,
@@ -54,6 +61,29 @@ const PREDICT_LABEL: Record<ExperimentVisual, string> = {
 const DEFAULT_COMPLETION =
   "You sorted every sample by reading the evidence — not by guessing.";
 
+/** Where the mute choice is remembered across sessions. */
+const MUTE_STORAGE_KEY = "experimentLab.muted";
+
+/** Read the persisted mute choice; default to sound-on and never throw. */
+function readMutedPreference(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(MUTE_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Persist the mute choice; a no-op if storage is unavailable (private mode). */
+function persistMutedPreference(muted: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(MUTE_STORAGE_KEY, muted ? "1" : "0");
+  } catch {
+    // Storage can be blocked; the choice simply won't persist.
+  }
+}
+
 /**
  * The reusable cause→effect discovery surface for an {@link ExperimentGame}.
  *
@@ -78,6 +108,43 @@ export function ExperimentLabViewport({
   // always be closed. Local UI state — revealed-hint count still lives in the
   // session reducer; this only tracks whether the panel is open.
   const [hintsOpen, setHintsOpen] = useState(false);
+
+  // Shared audio + haptics feedback. Mute is presentation glue (persisted to
+  // localStorage); every cue goes through `emitCue`, which the tested pure
+  // mapping in `experimentLabFeedback` backs. When muted, nothing plays.
+  const [muted, setMuted] = useState<boolean>(readMutedPreference);
+  useEffect(() => {
+    persistMutedPreference(muted);
+  }, [muted]);
+  const emitCue = useCallback(
+    (cue: FeedbackCue | null) => {
+      if (!muted) playCue(cue);
+    },
+    [muted],
+  );
+
+  // Reaction swell: when the bench starts an observation, sound the resolved
+  // prediction (the more meaningful feedback) or, on a free probe, the visual.
+  const prevBusy = useRef(session.busy);
+  useEffect(() => {
+    const wasBusy = prevBusy.current;
+    prevBusy.current = session.busy;
+    if (session.busy && !wasBusy) {
+      emitCue(
+        session.predictionOutcome
+          ? cueForPredictionOutcome(session.predictionOutcome)
+          : cueForVisual(session.activeVisual),
+      );
+    }
+  }, [session.busy, session.predictionOutcome, session.activeVisual, emitCue]);
+
+  // Payoff cues: the rising reveal and the case-closed finale, on phase entry.
+  const prevPhase = useRef(state.phase);
+  useEffect(() => {
+    const prev = prevPhase.current;
+    prevPhase.current = state.phase;
+    if (state.phase !== prev) emitCue(cueForPhase(state.phase));
+  }, [state.phase, emitCue]);
 
   const categoryById = useMemo(
     () => new Map(game.categories.map((c) => [c.id, c])),
@@ -130,11 +197,26 @@ export function ExperimentLabViewport({
     <div className={`experiment-lab-app ${experimentLabThemeClasses(theme)}`}>
       <header className="topbar">
         <span className="topbar__title">{title ?? game.title}</span>
-        <span className="topbar__level">
-          {state.phase === "complete"
-            ? "Solved"
-            : `Case ${state.levelIndex + 1} / ${game.levels.length}`}
-        </span>
+        <div className="topbar__meta">
+          <span className="topbar__level">
+            {state.phase === "complete"
+              ? "Solved"
+              : `Case ${state.levelIndex + 1} / ${game.levels.length}`}
+          </span>
+          <button
+            type="button"
+            className="topbar__mute"
+            aria-pressed={muted}
+            aria-label={muted ? "Unmute sound" : "Mute sound"}
+            onClick={() => setMuted((m) => !m)}
+          >
+            <Icon
+              id={muted ? "sound-off" : "sound-on"}
+              className="topbar__mute-icon"
+              decorative
+            />
+          </button>
+        </div>
       </header>
 
       <main className="stage">
@@ -196,7 +278,10 @@ export function ExperimentLabViewport({
               key={id}
               className="tool"
               disabled={!session.interactive || !state.selectedSampleId}
-              onClick={() => session.selectTool(id)}
+              onClick={() => {
+                emitCue("tool-press");
+                session.selectTool(id);
+              }}
             >
               <Icon id={id} className="tool__icon" decorative />
               <span className="tool__label">{t.label}</span>

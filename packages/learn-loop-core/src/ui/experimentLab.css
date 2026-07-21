@@ -255,6 +255,43 @@
   letter-spacing: 0.4px;
   color: var(--ink-dim);
 }
+.experiment-lab-app .topbar__meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+/* Mute toggle: quiet chrome next to the case counter. It's the whole audio
+   control surface for v1, so it stays legible but never competes with the beam. */
+.experiment-lab-app .topbar__mute {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-dim);
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease;
+}
+.experiment-lab-app .topbar__mute:hover {
+  color: var(--beam-warm);
+  background: rgba(var(--beam-rgb), 0.1);
+}
+.experiment-lab-app .topbar__mute:focus-visible {
+  outline: 2px solid rgba(var(--beam-rgb), 0.6);
+  outline-offset: 2px;
+}
+/* Muted state reads dimmer, so "off" is visible at a glance, not just by icon. */
+.experiment-lab-app .topbar__mute[aria-pressed="true"] {
+  color: var(--ink-faint, var(--ink-dim));
+  opacity: 0.7;
+}
+.experiment-lab-app .topbar__mute-icon {
+  --xl-icon-size: 20px;
+}
 
 /* ---- Stage: the hero beaker ---- */
 .experiment-lab-app .stage {

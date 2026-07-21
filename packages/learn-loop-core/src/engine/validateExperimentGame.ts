@@ -2,10 +2,14 @@ import {
   EXPERIMENT_READOUT_KINDS,
   EXPERIMENT_VISUALS,
   isClassifyGoal,
+  isNumericThreshold,
   isPredictOutcomeGoal,
   isReachTargetStateGoal,
   type ExperimentEffect,
   type ExperimentGame,
+  type ExperimentPropertyValue,
+  type ExperimentTool,
+  type NumericComparison,
 } from "../model/experimentLab";
 import type { ValidationResult } from "../model/scenario";
 import { analyzeExperimentGame } from "./solveExperiment";
@@ -39,12 +43,30 @@ export function validateExperimentGame(game: ExperimentGame): ValidationResult {
   }
 
   const toolIds = new Set<string>();
+  const toolById = new Map<string, ExperimentTool>();
   for (const tool of game.definition.tools) {
     if (toolIds.has(tool.id)) {
       errors.push(`duplicate tool id "${tool.id}"`);
     }
     toolIds.add(tool.id);
+    toolById.set(tool.id, tool);
   }
+
+  const reagents = game.definition.reagents ?? [];
+  const reagentIds = new Set<string>();
+  for (const reagent of reagents) {
+    if (reagentIds.has(reagent.id)) {
+      errors.push(`duplicate reagent id "${reagent.id}"`);
+    }
+    if (sampleIds.has(reagent.id)) {
+      errors.push(
+        `reagent id "${reagent.id}" collides with a sample id; operand ids must be unambiguous`,
+      );
+    }
+    reagentIds.add(reagent.id);
+  }
+  /** An operand id resolves when it names a bench sample or a shelf reagent. */
+  const operandResolves = (id: string) => sampleIds.has(id) || reagentIds.has(id);
 
   const categoryIds = new Set<string>();
   for (const category of game.categories) {
@@ -109,10 +131,104 @@ export function validateExperimentGame(game: ExperimentGame): ValidationResult {
     }
   };
 
+  // Numeric provenance: which property names are ever a *number* — declared on a
+  // sample/reagent, or written by an effect's setState/addState. A numeric
+  // comparison against a property outside this set can never be satisfied, so the
+  // rule is dead and is flagged below.
+  const numericProps = new Set<string>();
+  const noteNumericState = (
+    state: Readonly<Record<string, ExperimentPropertyValue>> | undefined,
+  ) => {
+    if (!state) return;
+    for (const key of Object.keys(state)) {
+      if (typeof state[key] === "number") numericProps.add(key);
+    }
+  };
+  const noteNumericKeys = (
+    delta: Readonly<Record<string, number>> | undefined,
+  ) => {
+    if (!delta) return;
+    for (const key of Object.keys(delta)) numericProps.add(key);
+  };
+  const noteEffectNumerics = (effect: ExperimentEffect) => {
+    noteNumericState(effect.setState);
+    noteNumericKeys(effect.addState);
+    noteNumericState(effect.setOperandState);
+    noteNumericKeys(effect.addOperandState);
+  };
+  for (const sample of game.definition.samples) noteNumericState(sample.properties);
+  for (const reagent of reagents) noteNumericState(reagent.properties);
+  for (const rule of game.definition.ruleSet.rules) {
+    noteEffectNumerics(rule.effect);
+  }
+  noteEffectNumerics(game.definition.ruleSet.defaultEffect);
+
+  // Each numeric constraint must name a producible numeric property, pick exactly
+  // one right-hand side, and (for a range) not be self-contradictory.
+  const checkComparisons = (
+    where: string,
+    map: Readonly<Record<string, NumericComparison>> | undefined,
+  ) => {
+    if (!map) return;
+    for (const key of Object.keys(map)) {
+      const cmp = map[key];
+      if (!numericProps.has(key)) {
+        errors.push(
+          `${where} compares property "${key}" numerically, but no sample, reagent, or effect ever gives it a numeric value, so the comparison can never be satisfied`,
+        );
+      }
+      if (isNumericThreshold(cmp)) {
+        if (cmp.value === undefined && cmp.property === undefined) {
+          errors.push(
+            `${where} numeric comparison on "${key}" sets neither a value nor a property to compare against`,
+          );
+        }
+        if (cmp.value !== undefined && cmp.property !== undefined) {
+          errors.push(
+            `${where} numeric comparison on "${key}" sets both a literal value and a property; use exactly one`,
+          );
+        }
+        if (cmp.property !== undefined && !numericProps.has(cmp.property)) {
+          errors.push(
+            `${where} numeric comparison on "${key}" compares to property "${cmp.property}", which is never numeric`,
+          );
+        }
+      } else {
+        if (cmp.min === undefined && cmp.max === undefined) {
+          errors.push(
+            `${where} numeric range on "${key}" sets neither min nor max`,
+          );
+        }
+        if (cmp.min !== undefined && cmp.max !== undefined && cmp.min > cmp.max) {
+          errors.push(
+            `${where} numeric range on "${key}" is unsatisfiable: min ${cmp.min} > max ${cmp.max}`,
+          );
+        }
+      }
+    }
+  };
+
   for (const rule of game.definition.ruleSet.rules) {
     if (!toolIds.has(rule.toolId)) {
       errors.push(`rule references unknown tool "${rule.toolId}"`);
     }
+    // A rule that constrains a second operand must be for a binary tool.
+    const spec = toolById.get(rule.toolId);
+    const constrainsOperand =
+      rule.whenOperand !== undefined || rule.numericWhenOperand !== undefined;
+    if (constrainsOperand && spec && !spec.operand) {
+      errors.push(
+        `rule for tool "${rule.toolId}" constrains a second operand, but that tool is not binary (it declares no operand)`,
+      );
+    }
+    checkComparisons(
+      `rule for tool "${rule.toolId}" (observation "${rule.effect.observationId}")`,
+      rule.numericWhen,
+    );
+    checkComparisons(
+      `rule for tool "${rule.toolId}" operand (observation "${rule.effect.observationId}")`,
+      rule.numericWhenOperand,
+    );
     recordObservation(rule.effect.observationId, rule.effect.observation);
     checkEffectShape(
       `rule for tool "${rule.toolId}" (observation "${rule.effect.observationId}")`,
@@ -160,6 +276,22 @@ export function validateExperimentGame(game: ExperimentGame): ValidationResult {
         errors.push(`level "${level.id}" references unknown tool "${id}"`);
       }
     }
+    // A binary tool offered in a level must have at least one valid second
+    // operand available there, or it is inert and the level is unplayable.
+    for (const id of level.toolIds) {
+      const spec = toolById.get(id);
+      if (!spec?.operand) continue;
+      if (spec.operand.kind === "reagent" && reagents.length === 0) {
+        errors.push(
+          `level "${level.id}" offers binary tool "${id}", which needs a reagent, but the definition has no reagent shelf`,
+        );
+      }
+      if (spec.operand.kind === "sample" && level.sampleIds.length < 2) {
+        errors.push(
+          `level "${level.id}" offers binary tool "${id}", which combines two samples, but fewer than two samples are on the bench`,
+        );
+      }
+    }
     const levelSamples = new Set(level.sampleIds);
     const goal = level.goal;
     if (isClassifyGoal(goal)) {
@@ -195,6 +327,23 @@ export function validateExperimentGame(game: ExperimentGame): ValidationResult {
             `level "${level.id}" prompts tool "${prompt.toolId}" which is not offered in that level`,
           );
         }
+        // Binary prompts must name a resolvable operand; unary prompts must not.
+        const promptTool = toolById.get(prompt.toolId);
+        if (promptTool?.operand) {
+          if (prompt.operandId === undefined) {
+            errors.push(
+              `level "${level.id}" prompts binary tool "${prompt.toolId}" without an operandId`,
+            );
+          } else if (!operandResolves(prompt.operandId)) {
+            errors.push(
+              `level "${level.id}" prompts operand "${prompt.operandId}" which is neither a sample nor a shelf reagent`,
+            );
+          }
+        } else if (prompt.operandId !== undefined) {
+          errors.push(
+            `level "${level.id}" prompts an operandId for unary tool "${prompt.toolId}", which takes no operand`,
+          );
+        }
       }
     } else if (isReachTargetStateGoal(goal)) {
       if (!levelSamples.has(goal.sampleId)) {
@@ -202,9 +351,16 @@ export function validateExperimentGame(game: ExperimentGame): ValidationResult {
           `level "${level.id}" targets sample "${goal.sampleId}" which is not present on the bench in that level`,
         );
       }
-      if (Object.keys(goal.target).length === 0) {
+      if (
+        Object.keys(goal.target).length === 0 &&
+        Object.keys(goal.numericTarget ?? {}).length === 0
+      ) {
         errors.push(`level "${level.id}" has an empty reach-target-state target`);
       }
+      checkComparisons(
+        `level "${level.id}" reach-target`,
+        goal.numericTarget,
+      );
       if (goal.targetLabel.trim() === "") {
         errors.push(`level "${level.id}" reach-target-state goal is missing a targetLabel`);
       }

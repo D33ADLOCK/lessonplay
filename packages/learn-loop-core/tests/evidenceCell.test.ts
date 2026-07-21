@@ -25,6 +25,29 @@ describe("evidenceCellDisplay", () => {
     expect(cell.empty).toBe(false);
   });
 
+  it("keeps the unit on a measure reading (the datum the learner reads off)", () => {
+    const cell = evidenceCellDisplay({
+      visual: "measure",
+      readout: { value: "50", unit: "g" },
+    });
+    expect(cell.value).toBe("50 g");
+    expect(cell.cls).toBe("gcell--measure");
+  });
+
+  it("shows a measure value bare when it carries no unit", () => {
+    const cell = evidenceCellDisplay({ visual: "measure", readout: { value: "7" } });
+    expect(cell.value).toBe("7");
+  });
+
+  it("does not append a unit for non-measure readouts", () => {
+    // A unit on a non-measure readout is ignored — only measure reads a number.
+    const cell = evidenceCellDisplay({
+      visual: "ph-scale",
+      readout: { value: "2", unit: "pH" },
+    });
+    expect(cell.value).toBe("2");
+  });
+
   it("uses the gas token when there is no readout", () => {
     const cell = evidenceCellDisplay({ visual: "gas", gasLabel: "H₂" });
     expect(cell.value).toBe("H₂");

@@ -17,7 +17,6 @@ import path from 'node:path'
  */
 export async function createLearnLoopSsrServer({ appRoot, workspaceRoot, root }) {
   const learnLoopCoreRoot = path.join(workspaceRoot, 'packages', 'learn-loop-core')
-  const learnLoopTemplateRoot = path.join(workspaceRoot, 'packages', 'learn-loop-template')
   const appRequire = createRequire(path.join(appRoot, 'package.json'))
   const reactEntry = appRequire.resolve('react')
   const reactJsxRuntimeEntry = appRequire.resolve('react/jsx-runtime')
@@ -42,14 +41,6 @@ export async function createLearnLoopSsrServer({ appRoot, workspaceRoot, root })
         {
           find: '@learn-loop/core/ui/experiment.css',
           replacement: path.join(learnLoopCoreRoot, 'src', 'ui', 'experimentLab.css'),
-        },
-        {
-          find: '@learn-loop/template/styles.css',
-          replacement: path.join(learnLoopTemplateRoot, 'src', 'styles.css'),
-        },
-        {
-          find: '@learn-loop/template',
-          replacement: path.join(learnLoopTemplateRoot, 'src', 'index.ts'),
         },
         {
           find: '@learn-loop/core/ui',

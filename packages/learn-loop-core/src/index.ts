@@ -92,10 +92,12 @@ export type {
   ExperimentGoalKind,
   ExperimentHint,
   ExperimentLevel,
+  ExperimentOperandSpec,
   ExperimentPrompt,
   ExperimentPropertyValue,
   ExperimentReadout,
   ExperimentReadoutKind,
+  ExperimentReagent,
   ExperimentRule,
   ExperimentRuleSet,
   ExperimentSample,
@@ -103,6 +105,9 @@ export type {
   ExperimentScaffolding,
   ExperimentTool,
   ExperimentVisual,
+  NumericComparison,
+  NumericRange,
+  NumericThreshold,
   PredictOutcomeGoal,
   ReachTargetStateGoal,
 } from "./model/experimentLab";
@@ -112,6 +117,7 @@ export {
   EXPERIMENT_VISUALS,
   experimentGoalKind,
   isClassifyGoal,
+  isNumericThreshold,
   isPredictOutcomeGoal,
   isReachTargetStateGoal,
 } from "./model/experimentLab";
@@ -152,18 +158,28 @@ export {
 export { validateSandboxLabMission } from "./engine/validateSandboxLabMission";
 export {
   matchesWhen,
+  matchesNumericWhen,
+  evaluateComparison,
+  applyStateDelta,
   runExperimentStep,
   runExperimentSequence,
+  ruleMatches,
   type ExperimentStepResult,
+  type ExperimentSequenceStep,
 } from "./engine/experimentRules";
 export {
   sampleSignature,
   distinguishable,
+  effectEvidenceToken,
+  probeActionKey,
+  toProbeAction,
   type ExperimentSignature,
+  type ProbeAction,
 } from "./engine/experimentSignature";
 export {
   solveExperiment,
   analyzeExperimentGame,
+  buildProbeActions,
   type ExperimentAnalysis,
 } from "./engine/solveExperiment";
 export {

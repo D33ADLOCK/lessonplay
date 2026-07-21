@@ -48,6 +48,7 @@ const PREDICT_LABEL: Record<ExperimentVisual, string> = {
   temperature: "It heats up or cools",
   "ph-scale": "The pH strip changes colour",
   odour: "A smell is released",
+  measure: "The reading changes",
   none: "Nothing changes",
 };
 
@@ -78,6 +79,7 @@ export function ExperimentLabViewport({
   // always be closed. Local UI state — revealed-hint count still lives in the
   // session reducer; this only tracks whether the panel is open.
   const [hintsOpen, setHintsOpen] = useState(false);
+  const hintsAvailable = session.interactive || session.predicting;
 
   const categoryById = useMemo(
     () => new Map(game.categories.map((c) => [c.id, c])),
@@ -161,6 +163,7 @@ export function ExperimentLabViewport({
           cloudy={session.cloudy}
           animating={session.busy}
           gasLabel={session.activeGasLabel}
+          readout={session.activeReadout}
           showLamp={usesBeam}
         />
         <p className={`reading ${session.busy ? "is-live" : ""}`}>
@@ -253,7 +256,7 @@ export function ExperimentLabViewport({
         {level.hints.length > 0 && (
           <button
             className="btn btn--ghost"
-            disabled={!session.interactive}
+            disabled={!hintsAvailable}
             onClick={() => {
               // Reveal the first hint on the first open; reopening just re-shows
               // what's already been unlocked.
@@ -285,7 +288,7 @@ export function ExperimentLabViewport({
         )}
       </footer>
 
-      {hintsOpen && session.interactive && state.hintsRevealed > 0 && (
+      {hintsOpen && hintsAvailable && state.hintsRevealed > 0 && (
         <Overlay>
           <h2 className="card__title">Hints</h2>
           <div className="hints">
@@ -323,6 +326,33 @@ export function ExperimentLabViewport({
             onClick={session.startLevel}
           >
             {state.levelIndex === 0 ? "Enter the lab" : "Open the case"}
+          </button>
+        </Overlay>
+      )}
+
+      {/* Binary tools ask which second operand to combine with before they act. */}
+      {session.awaitingOperand && (
+        <Overlay>
+          <h2 className="card__title">Combine with…</h2>
+          <p className="card__hint">
+            What should <strong>{session.selectedSample?.label}</strong> meet?
+          </p>
+          <div className="predict predict--operand">
+            {session.operandChoices.map((o) => (
+              <button
+                key={o.id}
+                className="pill pill--predict"
+                onClick={() => session.selectOperand(o.id)}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+          <button
+            className="btn btn--ghost btn--block"
+            onClick={session.cancelOperand}
+          >
+            Back
           </button>
         </Overlay>
       )}

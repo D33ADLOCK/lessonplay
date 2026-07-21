@@ -37,7 +37,7 @@ steps. That reasoning can take three shapes, and a chapter often mixes them:
 Route **away** from this archetype when:
 
 - the point is a **guided, step-by-step demonstration** → use the ChemQuest /
-  guided-sim path (`chemistry-concept-planner` / `chemquest-lab-game`),
+  guided-sim path (`chemquest-lab-game`),
 - the concept is mainly **memorisation, equations, or symbols** — there is
   nothing to probe.
 

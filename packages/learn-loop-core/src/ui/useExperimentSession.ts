@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
 import {
   experimentGoalKind,
   isPredictOutcomeGoal,
@@ -6,6 +6,7 @@ import {
   type ExperimentGame,
   type ExperimentGoalKind,
   type ExperimentLevel,
+  type ExperimentReadout,
   type ExperimentSample,
   type ExperimentTool,
   type ExperimentVisual,
@@ -53,6 +54,19 @@ export interface ExperimentSession {
   /** The distinct effects the chosen tool can produce, as prediction choices. */
   readonly predictChoices: readonly ExperimentVisual[];
   /**
+   * True while a binary tool has been chosen but its second operand has not: the
+   * viewport shows the operand picker before the tool is dispatched. Only ever
+   * true in the free-probing phase.
+   */
+  readonly awaitingOperand: boolean;
+  /** The binary tool awaiting an operand (only set while `awaitingOperand`). */
+  readonly operandTool: ExperimentTool | undefined;
+  /**
+   * The second-operand choices for the pending binary tool: every shelf reagent
+   * for a `reagent` tool, or every *other* bench sample for a `sample` tool.
+   */
+  readonly operandChoices: readonly { readonly id: string; readonly label: string }[];
+  /**
    * After an effect plays, whether the learner's prediction matched: "correct"
    * or "wrong"; null when this level required no prediction.
    */
@@ -61,6 +75,8 @@ export interface ExperimentSession {
   readonly activeVisual: ExperimentVisual;
   /** Gas chip token for the active `gas` visual, if any (e.g. "H₂"). */
   readonly activeGasLabel: string | undefined;
+  /** Structured reading for the active effect (drives the `measure` balance plate). */
+  readonly activeReadout: ExperimentReadout | undefined;
   /** Whether the selected sample has ever shown a floating-particle look. */
   readonly cloudy: boolean;
   /** Sensory text for the selected sample's most recent reading, if any. */
@@ -73,7 +89,15 @@ export interface ExperimentSession {
   ) => ExperimentSessionState["notebook"][number] | undefined;
   readonly startLevel: () => void;
   readonly selectSample: (sampleId: string) => void;
+  /**
+   * Choose a tool. A unary tool dispatches immediately; a binary tool instead
+   * opens the operand picker (`awaitingOperand`) and waits for {@link selectOperand}.
+   */
   readonly selectTool: (toolId: string) => void;
+  /** Commit the second operand for the pending binary tool, applying it. */
+  readonly selectOperand: (operandId: string) => void;
+  /** Abandon the pending binary tool without acting (close the operand picker). */
+  readonly cancelOperand: () => void;
   /** Commit a predicted effect, which then applies the tool and reconciles. */
   readonly predict: (visual: ExperimentVisual) => void;
   readonly requestHint: () => void;
@@ -96,6 +120,13 @@ export function useExperimentSession(game: ExperimentGame): ExperimentSession {
     reduceExperimentSession,
     game,
     createExperimentSession,
+  );
+
+  // A binary tool needs a second operand before it can act. That pick is a pure
+  // UI step (the reducer already accepts `operandId` on select-tool), so it lives
+  // here as local state rather than as a new reducer phase.
+  const [pendingOperandToolId, setPendingOperandToolId] = useState<string | null>(
+    null,
   );
 
   const level = currentLevel(state);
@@ -146,6 +177,18 @@ export function useExperimentSession(game: ExperimentGame): ExperimentSession {
     ? level.goal.targetLabel
     : null;
 
+  // The operand picker is only meaningful while free probing; leaving the
+  // exploring phase (or resetting) always dismisses it.
+  const operandTool =
+    interactive && pendingOperandToolId
+      ? game.definition.tools.find((t) => t.id === pendingOperandToolId)
+      : undefined;
+  const awaitingOperand = operandTool !== undefined;
+  const operandChoices = useMemo(
+    () => operandChoicesFor(game, level, operandTool, state.selectedSampleId, sampleById),
+    [game, level, operandTool, state.selectedSampleId, sampleById],
+  );
+
   return {
     state,
     level,
@@ -160,9 +203,13 @@ export function useExperimentSession(game: ExperimentGame): ExperimentSession {
     selectedSample,
     selectedTool,
     predictChoices,
+    awaitingOperand,
+    operandTool,
+    operandChoices,
     predictionOutcome,
     activeVisual: activeVisual(state),
     activeGasLabel: activeGasLabel(state),
+    activeReadout: activeReadout(state),
     cloudy: isCloudy(state),
     reading: latestReadingFor(state),
     sampleById,
@@ -172,7 +219,21 @@ export function useExperimentSession(game: ExperimentGame): ExperimentSession {
       ),
     startLevel: () => dispatch({ type: "start-level" }),
     selectSample: (sampleId) => dispatch({ type: "select-sample", sampleId }),
-    selectTool: (toolId) => dispatch({ type: "select-tool", toolId }),
+    selectTool: (toolId) => {
+      // A binary tool defers to the operand picker; a unary tool acts at once.
+      const tool = game.definition.tools.find((t) => t.id === toolId);
+      if (tool?.operand) {
+        setPendingOperandToolId(toolId);
+        return;
+      }
+      dispatch({ type: "select-tool", toolId });
+    },
+    selectOperand: (operandId) => {
+      if (!pendingOperandToolId) return;
+      dispatch({ type: "select-tool", toolId: pendingOperandToolId, operandId });
+      setPendingOperandToolId(null);
+    },
+    cancelOperand: () => setPendingOperandToolId(null),
     predict: (visual) => dispatch({ type: "predict", visual }),
     requestHint: () => dispatch({ type: "request-hint" }),
     openClassify: () => dispatch({ type: "open-classify" }),
@@ -180,11 +241,43 @@ export function useExperimentSession(game: ExperimentGame): ExperimentSession {
       dispatch({ type: "assign-category", sampleId, categoryId }),
     submitClassification: () => dispatch({ type: "submit-classification" }),
     nextLevel: () => dispatch({ type: "next-level" }),
-    reset: () => dispatch({ type: "reset" }),
+    reset: () => {
+      setPendingOperandToolId(null);
+      dispatch({ type: "reset" });
+    },
   };
 }
 
 const EMPTY_CHOICES: readonly ExperimentVisual[] = [];
+const EMPTY_OPERANDS: readonly { id: string; label: string }[] = [];
+
+/**
+ * The second-operand choices for a pending binary tool. A `reagent` tool draws
+ * from the shared shelf; a `sample` tool combines with any *other* bench sample
+ * present in the level (never with itself). Empty when the tool is unary or none
+ * is pending, so the picker only shows real, resolvable operands.
+ */
+function operandChoicesFor(
+  game: ExperimentGame,
+  level: ExperimentLevel,
+  operandTool: ExperimentTool | undefined,
+  selectedSampleId: string | null,
+  sampleById: ReadonlyMap<string, ExperimentSample>,
+): readonly { id: string; label: string }[] {
+  const operand = operandTool?.operand;
+  if (!operand) return EMPTY_OPERANDS;
+  if (operand.kind === "reagent") {
+    return (game.definition.reagents ?? []).map((r) => ({
+      id: r.id,
+      label: r.label,
+    }));
+  }
+  return level.sampleIds
+    .filter((id) => id !== selectedSampleId)
+    .map((id) => sampleById.get(id))
+    .filter((s): s is ExperimentSample => s !== undefined)
+    .map((s) => ({ id: s.id, label: s.label }));
+}
 
 /**
  * The distinct effects a tool can produce across the whole world, offered as
@@ -230,6 +323,19 @@ function activeGasLabel(state: ExperimentSessionState): string | undefined {
   if (!sid) return undefined;
   const entries = state.notebook.filter((e) => e.sampleId === sid);
   return entries.length ? entries[entries.length - 1].gasLabel : undefined;
+}
+
+/** The structured reading the beaker should surface right now (for `measure`). */
+function activeReadout(
+  state: ExperimentSessionState,
+): ExperimentReadout | undefined {
+  if (state.phase === "observing" && state.lastObservation) {
+    return state.lastObservation.effect.readout;
+  }
+  const sid = state.selectedSampleId;
+  if (!sid) return undefined;
+  const entries = state.notebook.filter((e) => e.sampleId === sid);
+  return entries.length ? entries[entries.length - 1].readout : undefined;
 }
 
 /** Whether the selected sample has revealed any floating-particle look. */

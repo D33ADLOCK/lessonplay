@@ -20,6 +20,7 @@ export const VISUAL_CELL: Record<ExperimentVisual, { label: string; cls: string 
   temperature: { label: "temp", cls: "gcell--temperature" },
   "ph-scale": { label: "pH", cls: "gcell--ph" },
   odour: { label: "smell", cls: "gcell--odour" },
+  measure: { label: "reading", cls: "gcell--measure" },
   none: { label: "clear", cls: "gcell--none" },
 };
 
@@ -30,7 +31,7 @@ export const EMPTY_CELL = "·";
 export interface EvidenceReadingLike {
   readonly visual: ExperimentVisual;
   readonly gasLabel?: string;
-  readonly readout?: { readonly value: string };
+  readonly readout?: { readonly value: string; readonly unit?: string };
 }
 
 export interface EvidenceCellDisplay {
@@ -62,6 +63,14 @@ export function evidenceCellDisplay(
     return { value: EMPTY_CELL, cls: "gcell--empty", empty: true };
   }
   const cell = VISUAL_CELL[reading.visual];
-  const value = reading.readout?.value ?? reading.gasLabel ?? cell?.label ?? EMPTY_CELL;
+  // A `measure` reading carries a number whose unit is part of the evidence a
+  // learner reads off the balance ("50 g"), so keep the unit on the datum; every
+  // other readout is already self-describing and shows its bare value.
+  const readoutText = reading.readout
+    ? reading.visual === "measure" && reading.readout.unit
+      ? `${reading.readout.value} ${reading.readout.unit}`
+      : reading.readout.value
+    : undefined;
+  const value = readoutText ?? reading.gasLabel ?? cell?.label ?? EMPTY_CELL;
   return { value, cls: cell?.cls ?? "gcell--empty", empty: false };
 }

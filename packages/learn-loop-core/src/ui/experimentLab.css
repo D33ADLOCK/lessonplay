@@ -566,6 +566,35 @@
   animation: xl-fade-in 0.4s ease both;
 }
 
+/* measure — a balance/scale plate surfaces the number the learner reads off */
+.experiment-lab-app .readout-plate {
+  position: absolute;
+  top: 8%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 6px 14px;
+  border-radius: 12px;
+  font-family: var(--font-display);
+  color: #06121c;
+  background: linear-gradient(180deg, #eafff2, #b7f0c9);
+  box-shadow: 0 0 16px rgba(120, 230, 170, 0.55);
+  animation: xl-fade-in 0.4s ease both;
+}
+.experiment-lab-app .readout-plate__value {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  font-variant-numeric: tabular-nums;
+}
+.experiment-lab-app .readout-plate__unit {
+  font-size: 13px;
+  font-weight: 700;
+  opacity: 0.8;
+}
+
 /* color-change — the liquid takes on a tint */
 .experiment-lab-app .beaker__liquid.is-colour {
   background: linear-gradient(180deg, #d56bd0 0%, #8e2f9a 100%);
@@ -857,6 +886,12 @@
   font-weight: 600;
   background: linear-gradient(180deg, #b7f0c9, #4faf79);
 }
+.experiment-lab-app .gcell--measure {
+  color: #06121c;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(180deg, #eafff2, #b7f0c9);
+}
 .experiment-lab-app .gcell--none {
   color: var(--ink-dim);
 }
@@ -1101,6 +1136,11 @@
   flex-direction: column;
   gap: 8px;
   margin-bottom: 4px;
+}
+/* The operand picker reuses the predict list but reads as a chooser, so give it a
+   little breathing room below before the Back button. */
+.experiment-lab-app .predict--operand {
+  margin-bottom: 12px;
 }
 .experiment-lab-app .pill--predict {
   font-size: 14px;

@@ -89,6 +89,9 @@ pnpm test
 pnpm build
 ```
 
+Database migrations are intentionally separate from the production build. Run
+`pnpm db:migrate` explicitly when deploying a schema change.
+
 ## Repository structure
 
 ```text
@@ -101,10 +104,9 @@ my-app/
 └── test/                   # Unit and integration tests
 
 packages/
-├── learn-loop-core/        # Shared learning-game engine and UI
-└── learn-loop-template/    # Reusable game presentation templates
+└── learn-loop-core/        # Shared learning-game engine and UI
 
-games/                      # Hand-built and generated reference games
+games/chemistry-lab-bench/  # Minimal current ChemQuest starter
 ```
 
 ## Current limitations
@@ -134,9 +136,11 @@ The initial showcase will use short demo videos and two representative generated
 
 ## Attribution
 
-LessonPlay began from Vercel's Apache-2.0-licensed v0 clone example and retains the original license notice. The current product replaces the original generation backend and product workflow with a custom educational-game agent, Learn Loop templates, ChemQuest investigations, versioned publishing, and ChatGPT Codex OAuth support.
+LessonPlay began from Vercel's Apache-2.0-licensed v0 clone example. The current product replaces the original generation backend and product workflow with a custom educational-game agent, Learn Loop templates, ChemQuest investigations, versioned publishing, and ChatGPT Codex OAuth support.
 
-Additional game-design skills were adapted from [`abagames/claude-one-button-game-creation`](https://github.com/abagames/claude-one-button-game-creation); see the relevant notices and source licenses.
+Additional game-design skills were adapted from [`abagames/claude-one-button-game-creation`](https://github.com/abagames/claude-one-button-game-creation).
+
+This project is licensed under the [Apache License 2.0](../LICENSE). Full attribution for both upstream projects is recorded in [`NOTICE`](../NOTICE).
 
 ## License
 

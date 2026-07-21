@@ -2,6 +2,7 @@ import type {
   ExperimentEffect,
   ExperimentRuleSet,
   ExperimentSample,
+  ExperimentSampleState,
 } from "../model/experimentLab";
 import { runExperimentStep } from "./experimentRules";
 
@@ -43,16 +44,50 @@ export function effectEvidenceToken(effect: ExperimentEffect): string {
   return parts.join("|");
 }
 
-/** Compute a sample's visible signature across the given tools. */
+/**
+ * One thing a learner can *do* to a sample: apply `toolId`, optionally combining
+ * it with a second operand. For a binary tool the operand's identity (`operandId`)
+ * and its state (`operandState`) are both part of the action, so "A combined with
+ * X" and "A combined with Y" are distinct probes with potentially distinct
+ * evidence. A bare tool id (no operand) is the unary action, as before.
+ */
+export interface ProbeAction {
+  readonly toolId: string;
+  readonly operandId?: string;
+  readonly operandState?: ExperimentSampleState;
+}
+
+/** Normalise a bare tool id or a {@link ProbeAction} into a ProbeAction. */
+export function toProbeAction(action: string | ProbeAction): ProbeAction {
+  return typeof action === "string" ? { toolId: action } : action;
+}
+
+/**
+ * A stable key for a probe action within a signature map. A unary action keys on
+ * the tool id alone (so legacy `distinguishable(sig, sig, ["litmus"])` still
+ * resolves); a binary action includes the operand id, keeping combinations apart.
+ */
+export function probeActionKey(action: string | ProbeAction): string {
+  const { toolId, operandId } = toProbeAction(action);
+  return operandId === undefined ? toolId : `${toolId}+${operandId}`;
+}
+
+/** Compute a sample's visible signature across the given tools / probe actions. */
 export function sampleSignature(
   sample: ExperimentSample,
-  toolIds: readonly string[],
+  actions: readonly (string | ProbeAction)[],
   ruleSet: ExperimentRuleSet,
 ): ExperimentSignature {
   const signature: Record<string, string> = {};
-  for (const toolId of toolIds) {
-    signature[toolId] = effectEvidenceToken(
-      runExperimentStep(sample.properties, toolId, ruleSet).effect,
+  for (const raw of actions) {
+    const action = toProbeAction(raw);
+    signature[probeActionKey(action)] = effectEvidenceToken(
+      runExperimentStep(
+        sample.properties,
+        action.toolId,
+        ruleSet,
+        action.operandState,
+      ).effect,
     );
   }
   return signature;

@@ -1,8 +1,10 @@
 import "server-only";
 
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -179,6 +181,72 @@ export async function uploadTextObject({
   }
 
   return { url: getPublicUrl(path), path };
+}
+
+export type ListedObject = {
+  objectKey: string;
+  /** Epoch milliseconds, or null when the store did not report a time. */
+  lastModifiedMs: number | null;
+};
+
+/**
+ * Every object under `prefix`, following pagination to the end so a caller that
+ * enumerates a chat's objects gets all of them, not just the first page.
+ *
+ * `LastModified` is carried through rather than discarded: the reconciliation
+ * sweep's grace period — the thing that stops a mid-sweep publish from being
+ * mistaken for an orphan — is decided entirely on an object's age.
+ */
+export async function listObjects(prefix: string): Promise<ListedObject[]> {
+  const s3 = getS3Client();
+  const objects: ListedObject[] = [];
+  let continuationToken: string | undefined;
+
+  do {
+    const result = await s3.send(
+      new ListObjectsV2Command({
+        Bucket: getBucketName(),
+        Prefix: prefix,
+        ContinuationToken: continuationToken,
+      }),
+    );
+
+    for (const object of result.Contents ?? []) {
+      if (object.Key) {
+        objects.push({
+          objectKey: object.Key,
+          lastModifiedMs: object.LastModified
+            ? object.LastModified.getTime()
+            : null,
+        });
+      }
+    }
+
+    continuationToken = result.IsTruncated
+      ? result.NextContinuationToken
+      : undefined;
+  } while (continuationToken);
+
+  return objects;
+}
+
+/**
+ * Remove one object. S3 delete is already idempotent — deleting a key that is
+ * not there succeeds — which is what lets a retried or repeated cleanup
+ * converge instead of erroring.
+ */
+export async function deleteObject(objectKey: string): Promise<void> {
+  try {
+    await getS3Client().send(
+      new DeleteObjectCommand({
+        Bucket: getBucketName(),
+        Key: objectKey,
+      }),
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to delete object ${objectKey} from storage: ${message}`);
+  }
 }
 
 export async function uploadGameHtml({

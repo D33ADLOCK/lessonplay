@@ -3,7 +3,7 @@ import 'server-only'
 import { nanoid } from 'nanoid'
 
 import { uploadTextObject } from '@/lib/storage'
-import { getLearnLoopDraftFileMap } from './learn-loop-draft-store'
+import type { DraftRevision } from './draft-revision-store'
 
 type PersistedSourceFile = {
   path: string
@@ -16,6 +16,9 @@ type PersistedSourceFile = {
 export type LearnLoopSourceSnapshot = {
   chatId: string
   snapshotId: string
+  /** The exact revision these objects were written from. */
+  revisionId: string
+  contentHash: string
   createdAt: string
   manifestKey: string
   manifestUrl: string
@@ -52,15 +55,20 @@ export function getLearnLoopSourceSnapshotPrefix({
   return `learn-loop-sources/${chatId}/${snapshotId}`
 }
 
+/**
+ * Persist one immutable revision's sources to object storage. The revision is
+ * passed in, never re-read, so the archived sources are exactly the state the
+ * caller validated and is about to bundle.
+ */
 export async function persistLearnLoopSourceDraft({
-  chatId,
+  revision,
   snapshotId = nanoid(),
 }: {
-  chatId: string
+  revision: DraftRevision
   snapshotId?: string
 }): Promise<LearnLoopSourceSnapshot> {
-  const fileMap = getLearnLoopDraftFileMap(chatId)
-  const sourceEntries = Object.entries(fileMap)
+  const chatId = revision.chatId
+  const sourceEntries = Object.entries(revision.files)
 
   if (sourceEntries.length === 0) {
     throw new Error('Cannot persist Learn Loop source draft with no files')
@@ -92,6 +100,9 @@ export async function persistLearnLoopSourceDraft({
   const manifest = {
     chatId,
     snapshotId,
+    revisionId: revision.revisionId,
+    projectKind: revision.projectKind,
+    contentHash: revision.contentHash,
     createdAt,
     files,
   }
@@ -104,6 +115,8 @@ export async function persistLearnLoopSourceDraft({
   return {
     chatId,
     snapshotId,
+    revisionId: revision.revisionId,
+    contentHash: revision.contentHash,
     createdAt,
     manifestKey: manifestUpload.path,
     manifestUrl: manifestUpload.url,

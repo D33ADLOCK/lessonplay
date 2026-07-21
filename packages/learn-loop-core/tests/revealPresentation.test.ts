@@ -131,6 +131,26 @@ describe("buildRevealPresentation — classify", () => {
     expect(beat).toMatchObject({ kind: "classify", categoryLabel: "orphan" });
   });
 
+  it("falls back to the raw category id when the authored concept label is blank", () => {
+    const samples = [sample("g", "blank-label", { label: "Bottle G" })];
+    const cats: readonly ExperimentCategory[] = [
+      { id: "blank-label", label: "   ", definition: "A valid definition." },
+    ];
+    const goal: ExperimentGoal = {
+      classifyIds: ["g"],
+      categoryIds: ["blank-label"],
+    };
+
+    const [beat] = buildRevealPresentation(goal, cats, sessionOver(samples))
+      .beats;
+
+    expect(beat).toMatchObject({
+      kind: "classify",
+      categoryLabel: "blank-label",
+      definition: "A valid definition.",
+    });
+  });
+
   it("skips a stale classify id that no longer maps to a sample", () => {
     const samples = [sample("f", "solution", { label: "Bottle F" })];
     const goal: ExperimentGoal = {

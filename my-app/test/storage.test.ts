@@ -15,6 +15,16 @@ vi.mock('@aws-sdk/client-s3', () => ({
       return putObjectCommandMock(input)
     }
   },
+  DeleteObjectCommand: class {
+    constructor(input: unknown) {
+      return { input }
+    }
+  },
+  ListObjectsV2Command: class {
+    constructor(input: unknown) {
+      return { input }
+    }
+  },
 }))
 
 async function importStorage() {

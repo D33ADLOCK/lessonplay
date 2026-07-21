@@ -211,6 +211,30 @@ const evaporate: IconGlyph = (p) =>
     p,
   );
 
+const dip: IconGlyph = (p) =>
+  // A strip lowered into a beaker of solution — the binary "dip" combine tool.
+  svg(
+    <>
+      <path d="M6 9h12l-1.2 9a2 2 0 0 1-2 1.7H9.2a2 2 0 0 1-2-1.7Z" />
+      <path d="M6.6 13.5h10.8" />
+      <path d="M12 2.5V13" />
+    </>,
+    p,
+  );
+
+const balance: IconGlyph = (p) =>
+  // A two-pan balance — the `weigh`/`measure` instrument.
+  svg(
+    <>
+      <path d="M12 3v16" />
+      <path d="M6 20h12" />
+      <path d="M4 7h16" />
+      <path d="M4 7l-2.5 5a3 3 0 0 0 5 0Z" />
+      <path d="M20 7l-2.5 5a3 3 0 0 0 5 0Z" />
+    </>,
+    p,
+  );
+
 /**
  * The id → glyph registry. Tool ids and semantic ids share this map. Kept in one
  * object so {@link getIconGlyph} and consumers never branch on id space.
@@ -237,6 +261,11 @@ export const ICON_REGISTRY: Record<string, IconGlyph> = {
   limewater,
   flame: heat,
   evaporate,
+  dip,
+  weigh: balance,
+  balance,
+  "add-solute": drop,
+  react: stir,
 };
 
 /** The id used when a requested icon id is unknown. Always resolvable. */

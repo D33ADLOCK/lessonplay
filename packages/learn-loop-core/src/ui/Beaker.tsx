@@ -13,6 +13,7 @@ export function Beaker({
   cloudy,
   animating = false,
   gasLabel,
+  readout,
   showLamp = false,
 }: {
   readonly visual: ExperimentVisual;
@@ -22,6 +23,11 @@ export function Beaker({
   readonly animating?: boolean;
   /** Short gas token chipped onto the escaping bubbles, e.g. "H₂". */
   readonly gasLabel?: string;
+  /**
+   * The number to surface on the balance plate for a `measure` visual (e.g. a
+   * mass or volume), with an optional unit. Ignored for every other visual.
+   */
+  readonly readout?: { readonly value: string; readonly unit?: string };
   /**
    * Draw the side lamp that fires the Tyndall beam. Only meaningful for games
    * that actually use the `beam` visual; games that never scatter light (e.g. an
@@ -36,6 +42,7 @@ export function Beaker({
   const colorChange = visual === "color-change";
   const gas = visual === "gas";
   const precipitate = visual === "precipitate";
+  const measure = visual === "measure";
 
   return (
     <div
@@ -112,6 +119,17 @@ export function Beaker({
           <div className="beaker__surface" aria-hidden />
         </div>
       </div>
+
+      {/* balance plate: the number a `measure` reads off (mass, volume, …). Real
+          text, not aria-hidden, so the reading is announced like the gas chip. */}
+      {measure && (
+        <div className="readout-plate">
+          <span className="readout-plate__value">{readout?.value ?? "—"}</span>
+          {readout?.unit && (
+            <span className="readout-plate__unit">{readout.unit}</span>
+          )}
+        </div>
+      )}
 
       {/* gas identity chip riding above the escaping bubbles */}
       {gas && gasLabel && <div className="gas-chip">{gasLabel} ↑</div>}

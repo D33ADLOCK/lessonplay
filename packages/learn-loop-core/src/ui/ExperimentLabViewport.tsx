@@ -163,6 +163,7 @@ export function ExperimentLabViewport({
           cloudy={session.cloudy}
           animating={session.busy}
           gasLabel={session.activeGasLabel}
+          readout={session.activeReadout}
           showLamp={usesBeam}
         />
         <p className={`reading ${session.busy ? "is-live" : ""}`}>
@@ -325,6 +326,33 @@ export function ExperimentLabViewport({
             onClick={session.startLevel}
           >
             {state.levelIndex === 0 ? "Enter the lab" : "Open the case"}
+          </button>
+        </Overlay>
+      )}
+
+      {/* Binary tools ask which second operand to combine with before they act. */}
+      {session.awaitingOperand && (
+        <Overlay>
+          <h2 className="card__title">Combine with…</h2>
+          <p className="card__hint">
+            What should <strong>{session.selectedSample?.label}</strong> meet?
+          </p>
+          <div className="predict predict--operand">
+            {session.operandChoices.map((o) => (
+              <button
+                key={o.id}
+                className="pill pill--predict"
+                onClick={() => session.selectOperand(o.id)}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+          <button
+            className="btn btn--ghost btn--block"
+            onClick={session.cancelOperand}
+          >
+            Back
           </button>
         </Overlay>
       )}

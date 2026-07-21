@@ -390,6 +390,198 @@ describe("ExperimentLabViewport", () => {
     expect(screen.getByText("Smoke Lab")).toBeInTheDocument();
   });
 
+  it("asks a binary tool for its second operand, then records the combination", async () => {
+    const user = userEvent.setup();
+    // A displacement bench: one binary "dip" tool drawing from a reagent shelf.
+    // Dipping the reactive strip in copper sulfate coats it; plain water does
+    // nothing — so the operand the learner picks decides the outcome.
+    const dipGame: ExperimentGame = {
+      id: "dip",
+      title: "Dip Bench",
+      definition: {
+        samples: [
+          { id: "iron", label: "Iron strip", properties: { reactivity: "high" }, categoryId: "reactive" },
+          { id: "silver", label: "Silver strip", properties: { reactivity: "low" }, categoryId: "inert" },
+        ],
+        reagents: [
+          { id: "copper-sulfate", label: "Copper sulfate", properties: { salt: "copper" } },
+          { id: "water", label: "Plain water", properties: { salt: "none" } },
+        ],
+        tools: [{ id: "dip", label: "Dip in solution", operand: { kind: "reagent" } }],
+        ruleSet: {
+          rules: [
+            {
+              toolId: "dip",
+              when: { reactivity: "high" },
+              whenOperand: { salt: "copper" },
+              effect: {
+                observationId: "coat",
+                observation: "A reddish layer creeps over the strip.",
+                visual: "color-change",
+                readout: { kind: "color", value: "reddish" },
+              },
+            },
+          ],
+          defaultEffect: { observationId: "no-change", observation: "The strip stays bright.", visual: "none" },
+        },
+      },
+      categories: [
+        { id: "reactive", label: "Reactive" },
+        { id: "inert", label: "Unreactive" },
+      ],
+      levels: [
+        {
+          id: "only",
+          title: "Dip the strips",
+          intro: "Dip a strip into a solution and watch.",
+          outro: "The eager strip coats.",
+          sampleIds: ["iron", "silver"],
+          toolIds: ["dip"],
+          goal: { classifyIds: ["iron", "silver"], categoryIds: ["reactive", "inert"] },
+          scaffolding: "open",
+          predictionRequired: false,
+          hints: [],
+        },
+      ],
+    };
+    render(<ExperimentLabViewport game={dipGame} />);
+
+    await user.click(screen.getByRole("button", { name: "Enter the lab" }));
+    const notebook = screen.getByRole("region", { name: "Lab notebook" });
+    await user.click(within(notebook).getByRole("button", { name: /Iron strip/ }));
+    const tools = screen.getByRole("region", { name: "Tools" });
+    await user.click(within(tools).getByRole("button", { name: /Dip in solution/ }));
+
+    // The tool does not fire yet — it asks which reagent to combine with, listing
+    // the shelf (both reagents), not the tool defaults.
+    expect(screen.getByRole("heading", { name: "Combine with…" })).toBeInTheDocument();
+    expect(within(notebook).queryByText("colour")).toBeNull();
+    // Picking copper sulfate applies the combination and records the reading.
+    await user.click(screen.getByRole("button", { name: "Copper sulfate" }));
+    expect(within(notebook).getByText("reddish")).toBeInTheDocument();
+  });
+
+  it("lets the operand picker be dismissed without acting", async () => {
+    const user = userEvent.setup();
+    const dipGame: ExperimentGame = {
+      id: "dip2",
+      title: "Dip Bench",
+      definition: {
+        samples: [
+          { id: "iron", label: "Iron strip", properties: { reactivity: "high" }, categoryId: "reactive" },
+          { id: "silver", label: "Silver strip", properties: { reactivity: "low" }, categoryId: "inert" },
+        ],
+        reagents: [{ id: "copper-sulfate", label: "Copper sulfate", properties: { salt: "copper" } }],
+        tools: [{ id: "dip", label: "Dip in solution", operand: { kind: "reagent" } }],
+        ruleSet: {
+          rules: [],
+          defaultEffect: { observationId: "no-change", observation: "The strip stays bright.", visual: "none" },
+        },
+      },
+      categories: [
+        { id: "reactive", label: "Reactive" },
+        { id: "inert", label: "Unreactive" },
+      ],
+      levels: [
+        {
+          id: "only",
+          title: "Dip the strips",
+          intro: "Dip a strip into a solution and watch.",
+          sampleIds: ["iron", "silver"],
+          toolIds: ["dip"],
+          goal: { classifyIds: ["iron", "silver"], categoryIds: ["reactive", "inert"] },
+          scaffolding: "open",
+          predictionRequired: false,
+          hints: [],
+        },
+      ],
+    };
+    render(<ExperimentLabViewport game={dipGame} />);
+    await user.click(screen.getByRole("button", { name: "Enter the lab" }));
+    const notebook = screen.getByRole("region", { name: "Lab notebook" });
+    await user.click(within(notebook).getByRole("button", { name: /Iron strip/ }));
+    const tools = screen.getByRole("region", { name: "Tools" });
+    await user.click(within(tools).getByRole("button", { name: /Dip in solution/ }));
+
+    expect(screen.getByRole("heading", { name: "Combine with…" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    // The picker closes and no reading was recorded — the bench is live again.
+    expect(screen.queryByRole("heading", { name: "Combine with…" })).toBeNull();
+    expect(within(tools).getByRole("button", { name: /Dip in solution/ })).toBeEnabled();
+  });
+
+  it("surfaces a measure reading on the balance plate and in the notebook", async () => {
+    const user = userEvent.setup();
+    // A weigh bench: the balance reports a mass with a unit.
+    const weighGame: ExperimentGame = {
+      id: "weigh",
+      title: "Weigh Bench",
+      definition: {
+        samples: [
+          { id: "vial-l", label: "Vial L", properties: { mass: 10 }, categoryId: "light" },
+          { id: "vial-h", label: "Vial H", properties: { mass: 50 }, categoryId: "heavy" },
+        ],
+        tools: [{ id: "weigh", label: "Weigh on the balance" }],
+        ruleSet: {
+          rules: [
+            {
+              toolId: "weigh",
+              when: {},
+              numericWhen: { mass: { op: "<", value: 30 } },
+              effect: {
+                observationId: "weigh-low",
+                observation: "The balance settles low.",
+                visual: "measure",
+                readout: { kind: "measure", value: "10", unit: "g" },
+              },
+            },
+            {
+              toolId: "weigh",
+              when: {},
+              numericWhen: { mass: { op: ">=", value: 30 } },
+              effect: {
+                observationId: "weigh-high",
+                observation: "The balance settles high.",
+                visual: "measure",
+                readout: { kind: "measure", value: "50", unit: "g" },
+              },
+            },
+          ],
+          defaultEffect: { observationId: "no-reading", observation: "Nothing to read.", visual: "none" },
+        },
+      },
+      categories: [
+        { id: "light", label: "Light" },
+        { id: "heavy", label: "Heavy" },
+      ],
+      levels: [
+        {
+          id: "only",
+          title: "Weigh them",
+          intro: "Put each vial on the balance.",
+          sampleIds: ["vial-l", "vial-h"],
+          toolIds: ["weigh"],
+          goal: { classifyIds: ["vial-l", "vial-h"], categoryIds: ["light", "heavy"] },
+          scaffolding: "open",
+          predictionRequired: false,
+          hints: [],
+        },
+      ],
+    };
+    render(<ExperimentLabViewport game={weighGame} />);
+
+    await user.click(screen.getByRole("button", { name: "Enter the lab" }));
+    const notebook = screen.getByRole("region", { name: "Lab notebook" });
+    await user.click(within(notebook).getByRole("button", { name: /Vial H/ }));
+    const tools = screen.getByRole("region", { name: "Tools" });
+    await user.click(within(tools).getByRole("button", { name: /Weigh on the balance/ }));
+
+    // The balance plate shows the number + unit while the reading plays, and the
+    // notebook auto-records the datum with its unit (real evidence, not a word).
+    expect(screen.getByText("50")).toBeInTheDocument();
+    expect(within(notebook).getByText("50 g")).toBeInTheDocument();
+  });
+
   it("plays a reach-target-state level and wins on reaching the target", async () => {
     const user = userEvent.setup();
     const neutraliseGame: ExperimentGame = {

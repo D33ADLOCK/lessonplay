@@ -136,9 +136,11 @@ The initial showcase will use short demo videos and two representative generated
 
 ## Attribution
 
-LessonPlay began from Vercel's Apache-2.0-licensed v0 clone example and retains the original license notice. The current product replaces the original generation backend and product workflow with a custom educational-game agent, Learn Loop templates, ChemQuest investigations, versioned publishing, and ChatGPT Codex OAuth support.
+LessonPlay began from Vercel's Apache-2.0-licensed v0 clone example. The current product replaces the original generation backend and product workflow with a custom educational-game agent, Learn Loop templates, ChemQuest investigations, versioned publishing, and ChatGPT Codex OAuth support.
 
-Additional game-design skills were adapted from [`abagames/claude-one-button-game-creation`](https://github.com/abagames/claude-one-button-game-creation); see the relevant notices and source licenses.
+Additional game-design skills were adapted from [`abagames/claude-one-button-game-creation`](https://github.com/abagames/claude-one-button-game-creation).
+
+This project is licensed under the [Apache License 2.0](../LICENSE). Full attribution for both upstream projects is recorded in [`NOTICE`](../NOTICE).
 
 ## License
 

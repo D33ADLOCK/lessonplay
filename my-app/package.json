@@ -1,6 +1,7 @@
 {
   "name": "lessonplay",
   "version": "0.3.4",
+  "license": "Apache-2.0",
   "private": true,
   "packageManager": "pnpm@10.20.0",
   "scripts": {

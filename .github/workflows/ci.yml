@@ -21,10 +21,7 @@ jobs:
           node-version: 22
           cache: npm
 
-      # `npm ci` is avoided here: the lockfile records optional native bindings
-      # only for the platform that generated it, so a strict install misses the
-      # Linux rolldown binding on CI runners (npm/cli#4828).
-      - run: npm install --no-audit --no-fund
+      - run: npm ci
 
       - name: Typecheck
         run: npm run typecheck --workspaces --if-present

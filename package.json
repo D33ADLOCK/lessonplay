@@ -2,18 +2,14 @@
   "name": "lessonplay-workspace",
   "version": "0.0.0",
   "private": true,
-  "description": "LessonPlay educational-game studio, shared learning-game packages, and reference games.",
+  "description": "LessonPlay educational-game studio and shared learning-game packages.",
+  "scripts": {
+    "test": "npm test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present"
+  },
   "workspaces": [
     "packages/*",
-    "games/separation-bench",
-    "games/mixture-methods-lab",
-    "games/mixture-agent-preview",
-    "games/pink-point-lab",
-    "games/acids-bases-salts-mystery-bottles",
-    "games/invisible-particle-detective",
-    "games/metal-displacement-detective"
-  ],
-  "dependencies": {
-    "gray-matter": "^4.0.3"
-  }
+    "games/chemistry-lab-bench"
+  ]
 }

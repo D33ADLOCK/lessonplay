@@ -12,9 +12,7 @@ export const SKILLS_DIR = path.join(process.cwd(), 'skills')
 
 // Skills advertised to the agent. Only their name + description ride in the
 // system prompt; the agent pulls the full SKILL.md on demand with the loadSkill
-// tool (progressive disclosure). chemistry-concept-planner is intentionally
-// excluded — the runtime uses one sequential game creator, not a separate
-// planner agent.
+// tool through progressive disclosure.
 export const REQUIRED_SKILLS = [
   'designing-one-button-games',
   'designing-mini-games',
@@ -197,8 +195,8 @@ For ChemQuest Lab games:
 
 For ChemQuest Lab specifically:
 - Render SandboxLabViewport from @learn-loop/core/ui as the page root.
-- Import only @learn-loop/core/ui/styles.css plus your own style.css. Do not
-  import @learn-loop/template/styles.css.
+- Import only @learn-loop/core/ui/styles.css plus your own style.css. The legacy
+  @learn-loop/template package has been removed.
 - You may pass an optional theme prop to pick a skin:
   palette (clean-lab|warm-lab|night-lab|field-notes),
   accent (blue|green|amber|rose), intensity (calm|standard|high-contrast),

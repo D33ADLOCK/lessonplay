@@ -8,11 +8,6 @@ import {
   MoreHorizontal,
   Edit2,
   Trash2,
-  Copy,
-  Eye,
-  EyeOff,
-  Users,
-  Lock,
 } from 'lucide-react'
 import {
   Select,
@@ -42,7 +37,6 @@ import { Input } from '@/components/ui/input'
 interface Chat {
   id: string
   name?: string
-  privacy?: 'public' | 'private' | 'team' | 'team-edit' | 'unlisted'
   createdAt: string
   url?: string
 }
@@ -52,59 +46,16 @@ const getChatDisplayName = (chat: Chat): string => {
   return chat.name || `Chat ${chat.id.slice(0, 8)}...`
 }
 
-// Helper function to get privacy icon
-const getPrivacyIcon = (privacy: string) => {
-  switch (privacy) {
-    case 'public':
-      return <Eye className="h-4 w-4" />
-    case 'private':
-      return <EyeOff className="h-4 w-4" />
-    case 'team':
-    case 'team-edit':
-      return <Users className="h-4 w-4" />
-    case 'unlisted':
-      return <Lock className="h-4 w-4" />
-    default:
-      return <EyeOff className="h-4 w-4" />
-  }
-}
-
-// Helper function to get privacy display name
-const getPrivacyDisplayName = (privacy: string) => {
-  switch (privacy) {
-    case 'public':
-      return 'Public'
-    case 'private':
-      return 'Private'
-    case 'team':
-      return 'Team'
-    case 'team-edit':
-      return 'Team Edit'
-    case 'unlisted':
-      return 'Unlisted'
-    default:
-      return 'Private'
-  }
-}
-
 export function ChatSelector() {
   const router = useRouter()
   const pathname = usePathname()
   const { userId } = useAuth()
   const [chats, setChats] = useState<Chat[]>([])
-  const [isLoading, setIsLoading] = useState(false)
   const [isRenameDialogOpen, setIsRenameDialogOpen] = useState(false)
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
-  const [isDuplicateDialogOpen, setIsDuplicateDialogOpen] = useState(false)
-  const [isVisibilityDialogOpen, setIsVisibilityDialogOpen] = useState(false)
   const [renameChatName, setRenameChatName] = useState('')
-  const [selectedVisibility, setSelectedVisibility] = useState<
-    'public' | 'private' | 'team' | 'team-edit' | 'unlisted'
-  >('private')
   const [isRenamingChat, setIsRenamingChat] = useState(false)
   const [isDeletingChat, setIsDeletingChat] = useState(false)
-  const [isDuplicatingChat, setIsDuplicatingChat] = useState(false)
-  const [isChangingVisibility, setIsChangingVisibility] = useState(false)
 
   // Get current chat ID if on a chat page
   const currentChatId = pathname?.startsWith('/chats/')
@@ -116,7 +67,6 @@ export function ChatSelector() {
     if (!userId) return
 
     const fetchChats = async () => {
-      setIsLoading(true)
       try {
         const response = await fetch('/api/chats')
         if (response.ok) {
@@ -125,8 +75,6 @@ export function ChatSelector() {
         }
       } catch (error) {
         console.error('Failed to fetch chats:', error)
-      } finally {
-        setIsLoading(false)
       }
     }
 
@@ -201,70 +149,6 @@ export function ChatSelector() {
     }
   }
 
-  const handleDuplicateChat = async () => {
-    if (!currentChatId) return
-
-    setIsDuplicatingChat(true)
-    try {
-      const response = await fetch('/api/chat/fork', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ chatId: currentChatId }),
-      })
-
-      if (!response.ok) {
-        throw new Error('Failed to duplicate chat')
-      }
-
-      const result = await response.json()
-
-      // Close dialog and navigate to the new forked chat
-      setIsDuplicateDialogOpen(false)
-      router.push(`/chats/${result.id}`)
-    } catch (error) {
-      console.error('Error duplicating chat:', error)
-    } finally {
-      setIsDuplicatingChat(false)
-    }
-  }
-
-  const handleChangeVisibility = async () => {
-    if (!currentChatId) return
-
-    setIsChangingVisibility(true)
-    try {
-      const response = await fetch(`/api/chats/${currentChatId}/visibility`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ privacy: selectedVisibility }),
-      })
-
-      if (!response.ok) {
-        throw new Error('Failed to change chat visibility')
-      }
-
-      const updatedChat = await response.json()
-
-      // Update the chat in the list
-      setChats((prev) =>
-        prev.map((c) =>
-          c.id === currentChatId ? { ...c, privacy: updatedChat.privacy } : c,
-        ),
-      )
-
-      // Close dialog
-      setIsVisibilityDialogOpen(false)
-    } catch (error) {
-      console.error('Error changing chat visibility:', error)
-    } finally {
-      setIsChangingVisibility(false)
-    }
-  }
-
   // Don't show if user is not authenticated
   if (!userId) return null
 
@@ -317,12 +201,7 @@ export function ChatSelector() {
                 variant="ghost"
                 size="sm"
                 className="h-8 w-8 p-0"
-                disabled={
-                  isRenamingChat ||
-                  isDeletingChat ||
-                  isDuplicatingChat ||
-                  isChangingVisibility
-                }
+                disabled={isRenamingChat || isDeletingChat}
               >
                 <MoreHorizontal className="h-4 w-4" />
                 <span className="sr-only">Chat options</span>
@@ -330,43 +209,11 @@ export function ChatSelector() {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem
-                onClick={() => setIsDuplicateDialogOpen(true)}
-                disabled={
-                  isRenamingChat ||
-                  isDeletingChat ||
-                  isDuplicatingChat ||
-                  isChangingVisibility
-                }
-              >
-                <Copy className="mr-2 h-4 w-4" />
-                Duplicate Chat
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => {
-                  setSelectedVisibility(currentChat.privacy || 'private')
-                  setIsVisibilityDialogOpen(true)
-                }}
-                disabled={
-                  isRenamingChat ||
-                  isDeletingChat ||
-                  isDuplicatingChat ||
-                  isChangingVisibility
-                }
-              >
-                {getPrivacyIcon(currentChat.privacy || 'private')}
-                <span className="ml-2">Change Visibility</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem
                 onClick={() => {
                   setRenameChatName(currentChat.name || '')
                   setIsRenameDialogOpen(true)
                 }}
-                disabled={
-                  isRenamingChat ||
-                  isDeletingChat ||
-                  isDuplicatingChat ||
-                  isChangingVisibility
-                }
+                disabled={isRenamingChat || isDeletingChat}
               >
                 <Edit2 className="mr-2 h-4 w-4" />
                 Rename Chat
@@ -374,12 +221,7 @@ export function ChatSelector() {
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={() => setIsDeleteDialogOpen(true)}
-                disabled={
-                  isRenamingChat ||
-                  isDeletingChat ||
-                  isDuplicatingChat ||
-                  isChangingVisibility
-                }
+                disabled={isRenamingChat || isDeletingChat}
                 className="text-destructive focus:text-destructive"
               >
                 <Trash2 className="mr-2 h-4 w-4" />
@@ -457,138 +299,6 @@ export function ChatSelector() {
               disabled={isDeletingChat}
             >
               {isDeletingChat ? 'Deleting...' : 'Delete Chat'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Duplicate Chat Dialog */}
-      <Dialog
-        open={isDuplicateDialogOpen}
-        onOpenChange={setIsDuplicateDialogOpen}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Duplicate Chat</DialogTitle>
-            <DialogDescription>
-              This will create a copy of the current chat. You'll be redirected
-              to the new chat once it's created.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setIsDuplicateDialogOpen(false)}
-              disabled={isDuplicatingChat}
-            >
-              Cancel
-            </Button>
-            <Button onClick={handleDuplicateChat} disabled={isDuplicatingChat}>
-              {isDuplicatingChat ? 'Duplicating...' : 'Duplicate Chat'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Change Visibility Dialog */}
-      <Dialog
-        open={isVisibilityDialogOpen}
-        onOpenChange={setIsVisibilityDialogOpen}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Change Chat Visibility</DialogTitle>
-            <DialogDescription>
-              Choose who can see and access this chat.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="py-4">
-            <Select
-              value={selectedVisibility}
-              onValueChange={(
-                value: 'public' | 'private' | 'team' | 'team-edit' | 'unlisted',
-              ) => setSelectedVisibility(value)}
-            >
-              <SelectTrigger>
-                <SelectValue>
-                  <div className="flex items-center gap-2">
-                    {getPrivacyIcon(selectedVisibility)}
-                    <span>{getPrivacyDisplayName(selectedVisibility)}</span>
-                  </div>
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="private">
-                  <div className="flex items-center gap-2">
-                    <EyeOff className="h-4 w-4" />
-                    <div>
-                      <div>Private</div>
-                      <div className="text-xs text-muted-foreground">
-                        Only you can see this chat
-                      </div>
-                    </div>
-                  </div>
-                </SelectItem>
-                <SelectItem value="public">
-                  <div className="flex items-center gap-2">
-                    <Eye className="h-4 w-4" />
-                    <div>
-                      <div>Public</div>
-                      <div className="text-xs text-muted-foreground">
-                        Anyone can see this chat
-                      </div>
-                    </div>
-                  </div>
-                </SelectItem>
-                <SelectItem value="team">
-                  <div className="flex items-center gap-2">
-                    <Users className="h-4 w-4" />
-                    <div>
-                      <div>Team</div>
-                      <div className="text-xs text-muted-foreground">
-                        Team members can see this chat
-                      </div>
-                    </div>
-                  </div>
-                </SelectItem>
-                <SelectItem value="team-edit">
-                  <div className="flex items-center gap-2">
-                    <Users className="h-4 w-4" />
-                    <div>
-                      <div>Team Edit</div>
-                      <div className="text-xs text-muted-foreground">
-                        Team members can see and edit this chat
-                      </div>
-                    </div>
-                  </div>
-                </SelectItem>
-                <SelectItem value="unlisted">
-                  <div className="flex items-center gap-2">
-                    <Lock className="h-4 w-4" />
-                    <div>
-                      <div>Unlisted</div>
-                      <div className="text-xs text-muted-foreground">
-                        Only people with the link can see this chat
-                      </div>
-                    </div>
-                  </div>
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setIsVisibilityDialogOpen(false)}
-              disabled={isChangingVisibility}
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={handleChangeVisibility}
-              disabled={isChangingVisibility}
-            >
-              {isChangingVisibility ? 'Changing...' : 'Change Visibility'}
             </Button>
           </DialogFooter>
         </DialogContent>

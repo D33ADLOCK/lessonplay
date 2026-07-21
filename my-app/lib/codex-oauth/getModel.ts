@@ -3,7 +3,7 @@ import { createOpenAI, openai } from "@ai-sdk/openai";
 import { codexAuthFetch } from "./codexAuthFetch";
 
 const DEFAULT_OPENAI_MODEL = "gpt-5.5";
-const DEFAULT_CODEX_MODEL = "gpt-5.5";
+const DEFAULT_CODEX_MODEL = "gpt-5.6-luna";
 const DEFAULT_CODEX_BASE_URL = "https://chatgpt.com/backend-api";
 
 export async function getModel() {

@@ -1,41 +1,17 @@
-# LessonPlay — educational-game studio and game collection
+# LessonPlay — educational-game studio
 
 This repository contains the LessonPlay product, shared learning-game packages,
-and a collection of small games. Each reference game lives in its own folder under
-`games/<slug>/` and is self-contained unless explicitly listed as a workspace consumer.
+and one reference chemistry-lab template. Generated and showcase games are not
+kept in the repository.
 
 `AGENTS.md` is a symlink to this file, so Claude Code and Codex read the same guidance.
 
-## Current games
+## Reference template
 
-- `games/moon-jump-vs-earth-jump/` — React + Vite game comparing Moon vs Earth jump
-  physics. Run with `npm install && npm run dev` inside that folder. This game does
-  **not** use crisp-game-lib and is **not** subject to the one-button validation gate below.
-- `games/physics-quest-lab-escape/` — "Physics Quest: Lab Escape", a JSON-driven,
-  mission-based physics puzzle game for Class 6–7 (Force & Friction chapter). Vanilla
-  JS + Canvas, no build; run with `npm run dev` (or `python3 -m http.server`) inside the
-  folder. New chapters are added as JSON files under `chapters/` with no engine changes.
-  Also **not** a crisp-game-lib game and **not** subject to the one-button validation gate.
-- `games/physics-forge-rescue-lab/` — a TypeScript + Vite + Matter.js construction
-  puzzle for Class 7. Players build wheeled contraptions, predict their behavior, and
-  rescue a capsule across six physics missions. Run with `npm install && npm run dev`
-  inside the folder. This game is not subject to the one-button validation gate.
-- `games/separation-bench/` — a React + Vite guided-sim game for separation of
-  mixtures. It is an explicit exception to the fully self-contained game rule:
-  it imports the shared `@learn-loop/core` package through the scoped root npm
-  workspace. Run workspace commands from the repo root or `npm install && npm run dev`
-  inside the folder.
-- `games/mixture-methods-lab/` — a React + Vite guided-sim chapter game using
-  `@learn-loop/core` scenarios plus the shared `GuidedLabViewport` 9:16 template.
-  It is also an explicit scoped-workspace consumer.
-- `games/invisible-particle-detective/` — a React + Vite cause-and-effect
-  discovery game (Class 6: solutions, suspensions, colloids), and the polished,
-  postable gold-standard reference for the ExperimentLab archetype. A
-  scoped-workspace consumer that supplies a validated `ExperimentGame` (its brain
-  is the `@learn-loop/core` reducer + analyzer + validator) and renders it through
-  the shared `ExperimentLabViewport` from `@learn-loop/core/ui` — the Tyndall beam
-  is the hero. Run workspace commands from the repo root. Its only committed test
-  is the `validateExperimentMission` content gate.
+`games/chemistry-lab-bench/` is the only checked-in game folder. It is a minimal
+working starter that consumes `@learn-loop/core` and renders the shared
+`SandboxLabViewport`; it is not a collection of finished games. Keep its adapter
+thin and replace only its mission data when demonstrating the current template.
 
 ## Game-creation skills
 
@@ -51,7 +27,6 @@ for designing and building games, ported from
 | `developing-with-crisp-game-lib` | Implement a browser mini-game with crisp-game-lib. |
 | `evaluating-gameplay-balance` | Diagnose and structurally improve balance from telemetry. |
 | `maximizing-game-feel` | Add tactile polish to a game that runs but feels flat. |
-| `physics-contraption-level-generator` | Convert Class 6–7 physics topics into validated JSON contraption-game levels. |
 | `chapter-to-game` | Convert chapter material into a mechanic choice and scaffolded learning game. |
 | `chemquest-lab-game` | Build a chemistry game plan with the fixed ChemQuest Lab 9:16 template. |
 | `discovery-game-planner` | Turn a chapter or concept into an approved `# Discovery Game Brief` (categories, tools-from-Activities, the designed ambiguity, the level ladder) before any building — then hand off to `experiment-lab-game`. |
@@ -61,11 +36,11 @@ for designing and building games, ported from
 - **Codex** and other agents should read the `SKILL.md` files under `.agents/skills/`
   directly as referenced below.
 
-A third copy lives at `my-app/skills/` — the one the LessonPlay **runtime agent**
-actually reads (`process.cwd()/skills`), so it governs what the deployed product
-generates. All three (`.agents/skills/`, `.claude/skills/`, `my-app/skills/`) must
-stay byte-identical: when you edit a skill, update all three together, or the
-runtime agent will generate against stale guidance.
+Runtime-advertised skills also live at `my-app/skills/`, which the LessonPlay
+agent reads from `process.cwd()/skills`. Those runtime skills must remain
+byte-identical across `.agents/skills/`, `.claude/skills/`, and `my-app/skills/`.
+Developer-only orchestration skills, such as `chapter-to-game`, live only in the
+two agent-integration directories.
 
 ## Workflow: create a new one-button game with crisp-game-lib
 
@@ -79,7 +54,7 @@ runtime agent will generate against stale guidance.
 3. Convert balance-critical idle / hold-only / mashing / skilled-play claims into
    implementation invariants with `.agents/skills/implementing-gameplay-invariants/SKILL.md`.
 4. Implement with `.agents/skills/developing-with-crisp-game-lib/SKILL.md`, preserving the invariants.
-5. Run static checks, then the full GA gate (point the checker at the new game folder):
+5. Run static checks, then the full GA gate against the temporary game folder:
 
    ```bash
    node scripts/check_generated_game.js games/<slug> --no-ga
@@ -106,7 +81,8 @@ Use `.agents/skills/chapter-to-game/SKILL.md` when starting from an NCERT chapte
 chapter summary, textbook activity, or target concept. For the guided-sim archetype,
 new games should import `@learn-loop/core`, author `Scenario` data plus
 `GuidedLabMissionPresentation` metadata, and render with `GuidedLabViewport` from
-`@learn-loop/core/ui`. Keep `games/chemistry-lab-bench/` reference-only and untouched.
+`@learn-loop/core/ui`. Keep `games/chemistry-lab-bench/` as the minimal current
+template consumer rather than expanding it into a portfolio of finished games.
 
 For chemistry chapters or lab concepts, the app runtime uses one sequential
 agent: first produce a chemistry game plan and stop, then build from that plan
@@ -133,9 +109,13 @@ readout ids; the builder + `validateExperimentMission` own what is buildable.
 That split is the anti-drift boundary — the plan cannot over-promise a capability
 it never names, and an over-ambitious plan simply fails the build-time gate.
 
+Generated games are working artifacts and are not committed to this repository.
+Only `games/chemistry-lab-bench/` is retained after generation work is complete.
+
 ## Stable project constraints (one-button crisp-game-lib games)
 
-- New one-button games live in `games/<slug>/`.
+- During development, new one-button games live in `games/<slug>/`; do not commit
+  completed generated games to this repository.
 - Required deliverables are `README.md`, `index.html`, and `main.js`.
 - Tags are seeds for inspiration, not design specifications. Contradicting tags should
   create design tension rather than forcing literal implementation.

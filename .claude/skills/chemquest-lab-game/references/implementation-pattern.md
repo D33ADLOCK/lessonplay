@@ -18,8 +18,8 @@ import "@learn-loop/core/ui/styles.css";
 import "./style.css";
 ```
 
-Do NOT import `@learn-loop/template/styles.css`. That stylesheet belongs to the
-deprecated `LearnLoopGame` component and is not used by the ChemQuest viewport.
+Do not import `@learn-loop/template`; that legacy package has been removed.
+ChemQuest uses the shared core viewport and stylesheet directly.
 
 If the game uses core validators or scenario types:
 

@@ -12,8 +12,8 @@ The product application lives in [`my-app/`](my-app/). Its [README](my-app/READM
 
 ```text
 my-app/       LessonPlay Next.js product
-packages/     Shared Learn Loop engine and templates
-games/        Reference, hand-built, and generated educational games
+packages/     Shared Learn Loop engine and UI
+games/        Minimal current chemistry-lab starter
 scripts/      Game validation and development utilities
 .agents/      Reusable game-design and implementation skills
 ```
@@ -32,8 +32,20 @@ See [`my-app/.env.example`](my-app/.env.example) for required services and place
 
 ## Verify
 
+Shared engine and chemistry starter:
+
+```bash
+npm install
+npm test
+npm run typecheck
+npm run build
+```
+
+Product application:
+
 ```bash
 cd my-app
+pnpm install
 pnpm test
 pnpm build
 ```
@@ -46,7 +58,7 @@ LessonPlay combines several constrained generation paths:
 - Learn Loop chapter games using shared engine and UI packages;
 - ChemQuest chemistry investigations using a fixed mobile lab template.
 
-Reusable skills under [`.agents/skills/`](.agents/skills/) define design, educational accuracy, gameplay invariants, balance, and implementation rules. The reference games under [`games/`](games/) support development and regression testing.
+Reusable skills under [`.agents/skills/`](.agents/skills/) define design, educational accuracy, gameplay invariants, balance, and implementation rules. The only checked-in game folder is [`games/chemistry-lab-bench/`](games/chemistry-lab-bench/), a minimal consumer of the same `@learn-loop/core` engine and `SandboxLabViewport` used by generated ChemQuest games. Generated and showcase games are published artifacts rather than repository source.
 
 ## Status
 

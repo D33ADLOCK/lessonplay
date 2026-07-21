@@ -89,6 +89,9 @@ pnpm test
 pnpm build
 ```
 
+Database migrations are intentionally separate from the production build. Run
+`pnpm db:migrate` explicitly when deploying a schema change.
+
 ## Repository structure
 
 ```text
@@ -101,10 +104,9 @@ my-app/
 └── test/                   # Unit and integration tests
 
 packages/
-├── learn-loop-core/        # Shared learning-game engine and UI
-└── learn-loop-template/    # Reusable game presentation templates
+└── learn-loop-core/        # Shared learning-game engine and UI
 
-games/                      # Hand-built and generated reference games
+games/chemistry-lab-bench/  # Minimal current ChemQuest starter
 ```
 
 ## Current limitations

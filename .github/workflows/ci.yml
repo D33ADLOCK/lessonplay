@@ -21,7 +21,10 @@ jobs:
           node-version: 22
           cache: npm
 
-      - run: npm ci
+      # `npm ci` is avoided here: the lockfile records optional native bindings
+      # only for the platform that generated it, so a strict install misses the
+      # Linux rolldown binding on CI runners (npm/cli#4828).
+      - run: npm install --no-audit --no-fund
 
       - name: Typecheck
         run: npm run typecheck --workspaces --if-present
@@ -38,7 +41,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The pnpm version lives in my-app/package.json, not the repo root.
       - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: my-app/package.json
 
       - uses: actions/setup-node@v4
         with:

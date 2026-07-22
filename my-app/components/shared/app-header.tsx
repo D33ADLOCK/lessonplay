@@ -4,7 +4,6 @@ import { useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { ChatSelector } from './chat-selector'
 import { MobileMenu } from './mobile-menu'
-import { OpenAIConnectButton } from './openai-connect-button'
 import { UserNav } from '@/components/user-nav'
 import { Button } from '@/components/ui/button'
 import { Info } from 'lucide-react'
@@ -45,9 +44,8 @@ export function AppHeader({ className = '' }: AppHeaderProps) {
             </div>
           </div>
 
-          {/* Desktop right side - OpenAI, What's This, and User */}
+          {/* Desktop right side - What's This and User */}
           <div className="hidden lg:flex items-center gap-4">
-            <OpenAIConnectButton />
             <Button
               variant="outline"
               className="py-1.5 px-2 h-fit text-sm"

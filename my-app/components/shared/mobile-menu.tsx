@@ -7,7 +7,6 @@ import { useAuth } from '@clerk/nextjs'
 import { Menu, X, Info } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ChatSelector } from './chat-selector'
-import { OpenAIConnectButton } from './openai-connect-button'
 
 interface MobileMenuProps {
   onInfoDialogOpen: () => void
@@ -121,8 +120,6 @@ export function MobileMenu({ onInfoDialogOpen }: MobileMenuProps) {
 
                 {/* Menu items */}
                 <div className="space-y-2">
-                  <OpenAIConnectButton variant="menu" onAction={closeMenu} />
-
                   <Button
                     variant="ghost"
                     className="w-full justify-start h-auto p-3 text-left"

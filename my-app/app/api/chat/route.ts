@@ -15,7 +15,7 @@ import {
   addAttachmentPartsToMessages,
   AttachmentResolutionError,
 } from '@/lib/agent/resolve-message-attachments'
-import { getModel } from '@/lib/codex-oauth/getModel'
+import { getModel } from '@/lib/agent/model'
 import { addMessage, createChat, getChatMetadata } from '@/lib/db/queries'
 
 export const maxDuration = 300
@@ -97,18 +97,12 @@ export async function POST(request: NextRequest) {
   const modelMessages = convertToModelMessages(messagesWithAttachmentParts)
 
   const result = streamText({
-    model: await getModel(),
+    model: getModel(),
     system: SYSTEM_PROMPT,
     messages: modelMessages,
     tools,
     stopWhen: stepCountIs(64),
     maxOutputTokens: 24000,
-    providerOptions: {
-      openai: {
-        store: false,
-        reasoningEffort: 'medium',
-      },
-    },
   })
 
   return result.toUIMessageStreamResponse({

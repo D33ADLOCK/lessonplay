@@ -597,8 +597,12 @@
 
 /* color-change — the liquid takes on a tint */
 .experiment-lab-app .beaker__liquid.is-colour {
-  background: linear-gradient(180deg, #d56bd0 0%, #8e2f9a 100%);
-  box-shadow: inset 0 0 28px rgba(213, 107, 208, 0.4);
+  background: linear-gradient(
+    180deg,
+    var(--xl-colour-top, #d56bd0) 0%,
+    var(--xl-colour-bottom, #8e2f9a) 100%
+  );
+  box-shadow: inset 0 0 28px var(--xl-colour-glow, rgba(213, 107, 208, 0.4));
 }
 
 /* precipitate — clear solution turns milky with drifting curd flecks */

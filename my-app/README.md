@@ -43,7 +43,7 @@ The agent is constrained to prioritize:
 - Live sandboxed game preview with restart and fullscreen controls
 - Versioned game and source persistence
 - Clerk authentication and per-user chat history
-- OpenAI API or ChatGPT Codex OAuth model access
+- Grok generation through the xAI API
 - PostgreSQL persistence with Drizzle ORM
 - Cloudflare R2/S3-compatible game publishing
 
@@ -51,7 +51,7 @@ The agent is constrained to prioritize:
 
 - Next.js 16, React 19, TypeScript, Tailwind CSS
 - Vercel AI SDK and AI Elements
-- OpenAI models with optional ChatGPT Codex OAuth
+- xAI Grok models through the Vercel AI SDK
 - Clerk authentication
 - PostgreSQL and Drizzle ORM
 - Cloudflare R2 through the S3 API
@@ -66,7 +66,7 @@ Prerequisites:
 - pnpm 10
 - PostgreSQL
 - Clerk application credentials
-- OpenAI API access or a supported ChatGPT Codex OAuth connection
+- xAI API access
 - Cloudflare R2 or another compatible S3 publishing target
 
 ```bash
@@ -136,7 +136,7 @@ The initial showcase will use short demo videos and two representative generated
 
 ## Attribution
 
-LessonPlay began from Vercel's Apache-2.0-licensed v0 clone example. The current product replaces the original generation backend and product workflow with a custom educational-game agent, Learn Loop templates, ChemQuest investigations, versioned publishing, and ChatGPT Codex OAuth support.
+LessonPlay began from Vercel's Apache-2.0-licensed v0 clone example. The current product replaces the original generation backend and product workflow with a custom educational-game agent, Learn Loop templates, ChemQuest investigations, versioned publishing, and xAI Grok model access.
 
 Additional game-design skills were adapted from [`abagames/claude-one-button-game-creation`](https://github.com/abagames/claude-one-button-game-creation).
 

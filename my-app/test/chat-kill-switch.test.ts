@@ -11,6 +11,7 @@ const addMessage = vi.fn()
 const streamText = vi.fn()
 const validateChatRequest = vi.fn()
 const addAttachmentPartsToMessages = vi.fn()
+const consumeDailyGenerationStart = vi.fn()
 
 vi.mock('@clerk/nextjs/server', () => ({
   auth: (...args: unknown[]) => auth(...args),
@@ -37,6 +38,9 @@ vi.mock('@/lib/agent/tools', () => ({ createGameTools: () => ({}) }))
 vi.mock('@/lib/agent/model', () => ({ getModel: () => ({}) }))
 vi.mock('@/lib/agent/validate-chat-request', () => ({
   validateChatRequest: (...args: unknown[]) => validateChatRequest(...args),
+}))
+vi.mock('@/lib/agent/generation-limiter', () => ({
+  consumeDailyGenerationStart: (...args: unknown[]) => consumeDailyGenerationStart(...args),
 }))
 vi.mock('@/lib/agent/resolve-message-attachments', () => ({
   addAttachmentPartsToMessages: (...args: unknown[]) => addAttachmentPartsToMessages(...args),
@@ -70,6 +74,11 @@ describe('POST /api/chat kill switch', () => {
     addAttachmentPartsToMessages.mockImplementation(async ({ messages }) => messages)
     streamText.mockReturnValue({
       toUIMessageStreamResponse: () => new Response('stream'),
+    })
+    consumeDailyGenerationStart.mockResolvedValue({
+      allowed: true,
+      remaining: 2,
+      resetAt: Date.now() + 60_000,
     })
   })
 

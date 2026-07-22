@@ -52,6 +52,10 @@ Names only; the values are secrets and live in the dashboard.
 - `XAI_API_KEY`
 - `XAI_MODEL` (optional; defaults to `grok-4.5`)
 
+**Daily generation quota (Upstash Redis)**
+- `UPSTASH_REDIS_REST_URL`
+- `UPSTASH_REDIS_REST_TOKEN`
+
 **Public game storage (production R2 bucket — separate from private uploads)**
 - `R2_S3_ENDPOINT`
 - `R2_S3_REGION` (optional; defaults to `auto`)
@@ -84,7 +88,15 @@ never starts half-configured.
 - The switch is checked twice: at **API admission** (before any chat/job record
   is created or a credit could be charged) and again **before the model step**.
 - Disabling generation does **not** take existing published games offline. It
-  only refuses new generation; read/play paths are unaffected.
+only refuses new generation; read/play paths are unaffected.
+
+## Daily generation quota
+
+Each signed-in Clerk user may start three generations per fixed day. The quota
+is stored in Upstash Redis and keyed by the stable Clerk user ID. If Upstash is
+unavailable or either required Upstash value is missing, new generation fails
+closed with a service-unavailable response; existing published games remain
+available.
 
 ## Production migration procedure (manual, deliberate)
 

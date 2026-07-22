@@ -16,6 +16,8 @@ function productionEnv(overrides: Record<string, string | undefined> = {}) {
     VERCEL_ENV: 'production',
     POSTGRES_URL: 'postgres://prod',
     XAI_API_KEY: 'xai-prod',
+    UPSTASH_REDIS_REST_URL: 'https://redis.example',
+    UPSTASH_REDIS_REST_TOKEN: 'redis-prod',
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_live',
     CLERK_SECRET_KEY: 'sk_live',
     R2_S3_ENDPOINT: 'https://r2',
@@ -140,6 +142,8 @@ function hostedSecrets() {
   return {
     POSTGRES_URL: 'postgres://dev',
     XAI_API_KEY: 'xai-dev',
+    UPSTASH_REDIS_REST_URL: 'https://redis.example',
+    UPSTASH_REDIS_REST_TOKEN: 'redis-dev',
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test',
     CLERK_SECRET_KEY: 'sk_test',
   }

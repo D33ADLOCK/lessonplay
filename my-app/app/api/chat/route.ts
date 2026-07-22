@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from 'next/server'
 
 import { SYSTEM_PROMPT } from '@/lib/agent/skills'
 import { createGameTools } from '@/lib/agent/tools'
+import { consumeDailyGenerationStart } from '@/lib/agent/generation-limiter'
 import { validateChatRequest } from '@/lib/agent/validate-chat-request'
 import {
   addAttachmentPartsToMessages,
@@ -84,6 +85,31 @@ export async function POST(request: NextRequest) {
   }
 
   const messages = validation.messages
+
+  // Request Order step 4 — consume one daily generation start. This runs only
+  // after Clerk auth, the kill switch, and request validation have passed, so a
+  // disabled or invalid request never spends a start. Every started attempt
+  // counts here, immediately before any Grok work; refunds are deferred (#109).
+  const quota = await consumeDailyGenerationStart(userId)
+
+  if (!quota.allowed) {
+    if (quota.reason === 'unavailable') {
+      return NextResponse.json(
+        { error: 'Generation is temporarily unavailable.' },
+        { status: 503 },
+      )
+    }
+
+    const retryAfterSeconds = Math.max(1, Math.ceil((quota.resetAt - Date.now()) / 1000))
+    return NextResponse.json(
+      {
+        error: 'Daily generation limit reached. Please try again later.',
+        resetAt: quota.resetAt,
+      },
+      { status: 429, headers: { 'Retry-After': String(retryAfterSeconds) } },
+    )
+  }
+
   const chatId = requestedChatId || crypto.randomUUID()
 
   const existingChat = await getChatMetadata({

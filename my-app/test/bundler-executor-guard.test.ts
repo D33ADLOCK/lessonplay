@@ -19,6 +19,8 @@ const PRODUCTION_ENV: Record<string, string> = {
   RELEASE_MODE: 'production',
   POSTGRES_URL: 'postgres://prod',
   XAI_API_KEY: 'xai-prod',
+  UPSTASH_REDIS_REST_URL: 'https://redis.example',
+  UPSTASH_REDIS_REST_TOKEN: 'redis-prod',
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_live',
   CLERK_SECRET_KEY: 'sk_live',
   R2_S3_ENDPOINT: 'https://r2',

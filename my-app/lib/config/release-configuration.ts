@@ -101,6 +101,8 @@ export class UnsafeExecutorError extends Error {
 const HOSTED_REQUIRED_KEYS = [
   'POSTGRES_URL',
   'XAI_API_KEY',
+  'UPSTASH_REDIS_REST_URL',
+  'UPSTASH_REDIS_REST_TOKEN',
   'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY',
   'CLERK_SECRET_KEY',
 ] as const

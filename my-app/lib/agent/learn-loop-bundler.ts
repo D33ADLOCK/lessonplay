@@ -506,8 +506,8 @@ export async function bundleLearnLoopDraft({
   const kind = revision.projectKind
 
   // Fail closed: production refuses a non-isolated executor before any
-  // generated code is written or run. Local and preview allow the child-process
-  // sandbox for development.
+  // generated code is written or run. Only local development allows the
+  // non-isolated child-process sandbox; hosted modes require isolation.
   assertExecutorAllowed(getReleaseConfiguration(), sandbox)
 
   // Resolving the contract up front means an unbuildable kind fails before any

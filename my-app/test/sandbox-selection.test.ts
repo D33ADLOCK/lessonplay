@@ -32,12 +32,16 @@ describe('generated-code sandbox selection', () => {
     expect(adapter.isolated).toBe(true)
   })
 
-  it('selects the local child process outside production', () => {
-    for (const mode of ['local', 'preview'] as const) {
-      const adapter = selectDefaultSandbox(mode)
-      expect(adapter.name).toBe('local-child-process')
-      expect(adapter.isolated).toBe(false)
-    }
+  it('selects the local child process only for local development', () => {
+    const local = selectDefaultSandbox('local')
+    expect(local.name).toBe('local-child-process')
+    expect(local.isolated).toBe(false)
+  })
+
+  it('selects the isolated Vercel backend in preview', () => {
+    const preview = selectDefaultSandbox('preview')
+    expect(preview.name).toBe('vercel-sandbox')
+    expect(preview.isolated).toBe(true)
   })
 
   it('refuses the local child process in production, but allows the Vercel backend', () => {
@@ -47,5 +51,22 @@ describe('generated-code sandbox selection', () => {
       UnsafeExecutorError,
     )
     expect(() => assertExecutorAllowed(production, createVercelSandbox())).not.toThrow()
+  })
+
+  it('refuses the local child process in preview, but allows the Vercel backend', () => {
+    const preview = resolveReleaseConfiguration({
+      RELEASE_MODE: 'preview',
+      POSTGRES_URL: 'postgres://preview',
+      XAI_API_KEY: 'xai-preview',
+      UPSTASH_REDIS_REST_URL: 'https://redis.example',
+      UPSTASH_REDIS_REST_TOKEN: 'redis-preview',
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test',
+      CLERK_SECRET_KEY: 'sk_test',
+    })
+
+    expect(() => assertExecutorAllowed(preview, createLocalChildProcessSandbox())).toThrow(
+      UnsafeExecutorError,
+    )
+    expect(() => assertExecutorAllowed(preview, createVercelSandbox())).not.toThrow()
   })
 })

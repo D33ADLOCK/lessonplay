@@ -32,8 +32,12 @@ The mode is resolved once, at the first request boundary that needs it:
 | Mode | Requires secrets | Requires isolated executor | Generation |
 | :-- | :-- | :-- | :-- |
 | `local` | none | no (child process allowed) | on unless killed |
-| `preview` | hosted set | no | on unless killed |
+| `preview` | hosted set | **yes** | on unless killed |
 | `production` | full set | **yes — child process refused** | on unless killed |
+
+Preview deployments are hosted Vercel processes and therefore use the isolated
+executor as well. Only the permanent `local` branch may use the non-isolated
+child-process backend.
 
 ## Required Vercel environment values
 

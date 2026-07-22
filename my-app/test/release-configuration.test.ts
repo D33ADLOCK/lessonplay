@@ -53,12 +53,12 @@ describe('runtime mode resolution', () => {
 })
 
 describe('mode capabilities', () => {
-  it('only production requires an isolated executor', () => {
+  it('requires an isolated executor in hosted modes', () => {
     expect(resolveReleaseConfiguration({}).requiresIsolatedExecutor).toBe(false)
     expect(
       resolveReleaseConfiguration({ VERCEL_ENV: 'preview', ...hostedSecrets() })
         .requiresIsolatedExecutor,
-    ).toBe(false)
+    ).toBe(true)
     expect(resolveReleaseConfiguration(productionEnv()).requiresIsolatedExecutor).toBe(true)
   })
 })
@@ -94,6 +94,11 @@ describe('required configuration (fail closed)', () => {
 describe('executor guard', () => {
   it('rejects the local child-process executor in production', () => {
     const config = resolveReleaseConfiguration(productionEnv())
+    expect(() => assertExecutorAllowed(config, localExecutor)).toThrow(UnsafeExecutorError)
+  })
+
+  it('rejects the local child-process executor in preview', () => {
+    const config = resolveReleaseConfiguration({ VERCEL_ENV: 'preview', ...hostedSecrets() })
     expect(() => assertExecutorAllowed(config, localExecutor)).toThrow(UnsafeExecutorError)
   })
 

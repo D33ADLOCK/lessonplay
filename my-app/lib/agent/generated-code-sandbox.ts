@@ -515,14 +515,14 @@ export function createFakeSandbox(
 }
 
 /**
- * Chooses the backend for the resolved release mode. Production must isolate, so
- * it selects the Vercel Sandbox and never the local child process; every other
- * mode gets the local backend for development. The fail-closed executor guard
- * (`assertExecutorAllowed`) is the backstop that refuses a non-isolated backend
- * in production even if this selection were ever wrong.
+ * Chooses the backend for the resolved release mode. Hosted modes must isolate,
+ * so preview and production select the Vercel Sandbox and never the local child
+ * process; only local development gets the local backend. The fail-closed
+ * executor guard (`assertExecutorAllowed`) is the backstop that refuses a
+ * non-isolated backend if selection is ever wrong.
  */
 export function selectDefaultSandbox(mode: 'local' | 'preview' | 'production'): SandboxAdapter {
-  return mode === 'production' ? createVercelSandbox() : createLocalChildProcessSandbox()
+  return mode === 'local' ? createLocalChildProcessSandbox() : createVercelSandbox()
 }
 
 let defaultSandbox: SandboxAdapter | undefined

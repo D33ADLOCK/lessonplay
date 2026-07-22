@@ -35,8 +35,8 @@ export interface ReleaseConfiguration {
   readonly generationEnabled: boolean
   /**
    * True when a generated-code executor must be isolated to be allowed here.
-   * Production is the only mode that requires isolation; local and preview may
-   * use the non-isolated child-process executor for development.
+   * Hosted modes (preview and production) require isolation; only local
+   * development may use the non-isolated child-process executor.
    */
   readonly requiresIsolatedExecutor: boolean
 }
@@ -190,7 +190,7 @@ export function resolveReleaseConfiguration(
   return {
     mode,
     generationEnabled: resolveGenerationEnabled(env),
-    requiresIsolatedExecutor: mode === 'production',
+    requiresIsolatedExecutor: mode === 'preview' || mode === 'production',
   }
 }
 
@@ -226,7 +226,7 @@ export function assertGenerationEnabled(config: ReleaseConfiguration): void {
 /**
  * Fail-closed executor guard. In a mode that requires isolation, a
  * non-isolated executor (the local child process) is refused before any
- * generated code can run. In local and preview, any executor is allowed.
+ * generated code can run. In local development, any executor is allowed.
  */
 export function assertExecutorAllowed(
   config: ReleaseConfiguration,

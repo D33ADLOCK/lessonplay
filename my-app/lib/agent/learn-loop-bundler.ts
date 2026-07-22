@@ -7,6 +7,10 @@ import os from 'node:os'
 import path from 'node:path'
 
 import type { DraftRevision } from './draft-revision-store'
+import {
+  assertExecutorAllowed,
+  getReleaseConfiguration,
+} from '../config/release-configuration'
 import { createGateChannelKey, openGateEnvelope } from './gate-channel.mjs'
 import {
   resolveGeneratedCodeSandbox,
@@ -560,6 +564,11 @@ export async function bundleLearnLoopDraft({
   sandbox = resolveGeneratedCodeSandbox(),
 }: BundleLearnLoopDraftInput) {
   const kind = revision.projectKind
+
+  // Fail closed: production refuses a non-isolated executor before any
+  // generated code is written or run. Local and preview allow the child-process
+  // sandbox for development.
+  assertExecutorAllowed(getReleaseConfiguration(), sandbox)
 
   // Resolving the contract up front means an unbuildable kind fails before any
   // temp project is written, not deep inside the worker.

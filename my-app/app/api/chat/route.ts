@@ -16,6 +16,11 @@ import {
   AttachmentResolutionError,
 } from '@/lib/agent/resolve-message-attachments'
 import { getModel } from '@/lib/agent/model'
+import {
+  getReleaseConfiguration,
+  ReleaseConfigurationError,
+  type ReleaseConfiguration,
+} from '@/lib/config/release-configuration'
 import { addMessage, createChat, getChatMetadata } from '@/lib/db/queries'
 
 export const maxDuration = 300
@@ -34,6 +39,29 @@ export async function POST(request: NextRequest) {
 
   if (!userId) {
     return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
+  }
+
+  // Kill-switch call site 1 — admission. Resolving the release configuration
+  // also fails closed on missing production secrets. Both refuse new work here,
+  // before any chat/job record is created and before a credit could be charged.
+  let releaseConfig: ReleaseConfiguration
+  try {
+    releaseConfig = getReleaseConfiguration()
+  } catch (error) {
+    if (error instanceof ReleaseConfigurationError) {
+      return NextResponse.json(
+        { error: 'Generation is temporarily unavailable.' },
+        { status: 503 },
+      )
+    }
+    throw error
+  }
+
+  if (!releaseConfig.generationEnabled) {
+    return NextResponse.json(
+      { error: 'Generation is currently disabled.' },
+      { status: 503 },
+    )
   }
 
   let body: unknown
@@ -95,6 +123,18 @@ export async function POST(request: NextRequest) {
   }
 
   const modelMessages = convertToModelMessages(messagesWithAttachmentParts)
+
+  // Kill-switch call site 2 — the model step. Re-checked immediately before the
+  // model runs so that, once generation is stopped, the expensive/charged step
+  // is refused even if admission was passed earlier. (In the durable-workflow
+  // future this call site lives in a separate queued process; the guard is the
+  // same.)
+  if (!releaseConfig.generationEnabled) {
+    return NextResponse.json(
+      { error: 'Generation is currently disabled.' },
+      { status: 503 },
+    )
+  }
 
   const result = streamText({
     model: getModel(),

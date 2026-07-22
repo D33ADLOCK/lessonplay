@@ -1,0 +1,1230 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LessonPlay Review — Part 1: Release Safety Boundary</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f7f7f3;
+      --surface: #ffffff;
+      --surface-2: #f0f1eb;
+      --text: #17201b;
+      --muted: #5e6962;
+      --line: #d7dcd5;
+      --accent: #176b4d;
+      --accent-soft: #dcefe6;
+      --warn: #8a4b12;
+      --warn-soft: #f8ead8;
+      --code: #111915;
+      --code-text: #eaf3ed;
+      --shadow: 0 14px 34px rgba(25, 39, 30, 0.08);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #101512;
+        --surface: #171e1a;
+        --surface-2: #202923;
+        --text: #edf4ef;
+        --muted: #aab7af;
+        --line: #344039;
+        --accent: #70d4aa;
+        --accent-soft: #173d2e;
+        --warn: #f0b56f;
+        --warn-soft: #422b16;
+        --code: #0a0f0c;
+        --code-text: #eaf3ed;
+        --shadow: none;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.6;
+    }
+    button, select { font: inherit; }
+    a { color: var(--accent); }
+    code { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; }
+
+    .shell { width: min(1120px, calc(100% - 32px)); margin: 0 auto; }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      border-bottom: 1px solid var(--line);
+      background: color-mix(in srgb, var(--bg) 92%, transparent);
+      backdrop-filter: blur(14px);
+    }
+    .topbar {
+      min-height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .brand { font-weight: 500; letter-spacing: -0.02em; }
+    .progress { color: var(--muted); font-size: 14px; }
+    .progress strong { color: var(--text); }
+
+    main { padding: 64px 0 96px; }
+    section { margin-top: 80px; scroll-margin-top: 88px; }
+    h1, h2, h3, strong, summary { font-weight: 500; }
+    h1, h2, h3 { line-height: 1.15; letter-spacing: -0.035em; }
+    h1 { max-width: 850px; margin: 0; font-size: clamp(42px, 7vw, 78px); }
+    h2 { margin: 0 0 18px; font-size: clamp(30px, 4vw, 48px); }
+    h3 { margin: 0 0 10px; font-size: 21px; }
+    p { margin: 0 0 16px; }
+    .lede { max-width: 760px; margin-top: 24px; color: var(--muted); font-size: 20px; }
+    .eyebrow {
+      display: inline-flex;
+      margin-bottom: 18px;
+      padding: 6px 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+    .scope {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 1px;
+      margin-top: 42px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: var(--line);
+    }
+    .scope > div { padding: 22px; background: var(--surface); }
+    .scope strong { display: block; margin-bottom: 6px; }
+    .scope span { color: var(--muted); font-size: 14px; }
+
+    .principle-grid, .trade-grid, .quiz-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .card {
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .card p:last-child { margin-bottom: 0; }
+    .number {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      margin-bottom: 18px;
+      place-items: center;
+      border-radius: 50%;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    .flow {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr auto 1fr;
+      align-items: center;
+      gap: 14px;
+      margin-top: 32px;
+    }
+    .flow-node {
+      min-height: 138px;
+      padding: 22px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: var(--surface);
+    }
+    .flow-node small { display: block; margin-bottom: 12px; color: var(--muted); }
+    .flow-node strong { display: block; font-size: 20px; }
+    .arrow { color: var(--muted); font-size: 28px; }
+
+    .simulator {
+      display: grid;
+      grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+      gap: 22px;
+      margin-top: 28px;
+    }
+    .controls { display: grid; gap: 18px; }
+    label { display: grid; gap: 7px; color: var(--muted); font-size: 14px; }
+    select {
+      width: 100%;
+      padding: 11px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--surface-2);
+      color: var(--text);
+    }
+    .result {
+      display: flex;
+      min-height: 100%;
+      flex-direction: column;
+      justify-content: center;
+      padding: 30px;
+      border-radius: 18px;
+      background: var(--accent-soft);
+    }
+    .result-label { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; }
+    .result-mode { margin: 8px 0; color: var(--accent); font-size: clamp(38px, 6vw, 64px); font-weight: 500; line-height: 1; }
+    .result p { margin: 8px 0 0; }
+    .decision-list { display: grid; gap: 8px; margin-top: 18px; }
+    .decision {
+      padding: 10px 12px;
+      border-left: 3px solid var(--line);
+      color: var(--muted);
+      background: color-mix(in srgb, var(--surface) 55%, transparent);
+    }
+    .decision.active { border-left-color: var(--accent); color: var(--text); }
+
+    .code-section { margin-top: 34px; }
+    .code-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr);
+      gap: 20px;
+      align-items: start;
+    }
+    .code-layout > *, .code-section, .notes { min-width: 0; }
+    .code-block {
+      width: 100%;
+      max-width: 100%;
+      overflow-x: auto;
+      border-radius: 16px;
+      background: var(--code);
+      color: var(--code-text);
+      box-shadow: var(--shadow);
+    }
+    pre { margin: 0; padding: 22px; font-size: 13px; line-height: 1.75; tab-size: 2; }
+    .notes { display: grid; gap: 12px; }
+    .note {
+      padding: 16px;
+      border-left: 3px solid var(--accent);
+      background: var(--surface-2);
+    }
+    .note strong { display: block; margin-bottom: 4px; }
+    .note span { color: var(--muted); font-size: 14px; }
+    .code-caption { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+    .code-caption code { overflow-wrap: anywhere; }
+
+    .trace-table { width: 100%; border-collapse: collapse; margin-top: 24px; }
+    .trace-table th, .trace-table td { padding: 14px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    .trace-table th { color: var(--muted); font-size: 13px; font-weight: 500; }
+    .trace-table code { color: var(--accent); }
+    .table-responsive { width: 100%; max-width: 100%; overflow-x: auto; }
+
+    details {
+      margin-top: 16px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--surface);
+    }
+    summary { padding: 16px 18px; cursor: pointer; }
+    details .inside { padding: 0 18px 18px; }
+
+    .trade-good { border-top: 4px solid var(--accent); }
+    .trade-cost { border-top: 4px solid var(--warn); }
+    ul { margin: 10px 0 0; padding-left: 21px; }
+    li { margin: 8px 0; }
+
+    .quiz button {
+      width: 100%;
+      margin-top: 10px;
+      padding: 11px 14px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--surface-2);
+      color: var(--text);
+      text-align: left;
+      cursor: pointer;
+    }
+    .quiz button:hover { border-color: var(--accent); }
+    .answer { display: none; margin-top: 12px; padding: 12px; border-radius: 10px; background: var(--accent-soft); }
+    .answer.visible { display: block; }
+
+    .checkpoint {
+      margin-top: 80px;
+      padding: 34px;
+      border-radius: 20px;
+      background: var(--text);
+      color: var(--bg);
+    }
+    .checkpoint p { max-width: 720px; opacity: 0.82; }
+    .checkpoint ul { columns: 2; }
+
+    .part-map {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 28px;
+    }
+    .part-map a {
+      display: block;
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--surface);
+      color: var(--text);
+      text-decoration: none;
+    }
+    .part-map a:hover { border-color: var(--accent); }
+    .part-map small { display: block; color: var(--muted); }
+
+    .architecture {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr auto 1fr;
+      align-items: stretch;
+      gap: 12px;
+      margin-top: 28px;
+    }
+    .architecture .flow-node { min-height: 0; }
+    .architecture .center { border-color: var(--accent); background: var(--accent-soft); }
+
+    .matrix { width: 100%; border-collapse: collapse; }
+    .matrix th, .matrix td { padding: 12px; border-bottom: 1px solid var(--line); text-align: left; }
+    .matrix th { color: var(--muted); font-weight: 500; }
+    .yes { color: var(--accent); }
+    .no { color: var(--warn); }
+
+    .timeline { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-top: 24px; }
+    .timeline-step { padding: 16px; border-top: 3px solid var(--line); background: var(--surface); }
+    .timeline-step.guard { border-top-color: var(--accent); background: var(--accent-soft); }
+    .timeline-step small { display: block; color: var(--muted); }
+
+    .callout { margin-top: 18px; padding: 20px; border-left: 4px solid var(--warn); background: var(--warn-soft); }
+    .file-list { display: grid; gap: 10px; margin-top: 18px; }
+    .file-row { display: grid; grid-template-columns: minmax(220px, .8fr) 1.2fr; gap: 18px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+    .file-row span { color: var(--muted); }
+    .spaced { margin-top: 12px; }
+    .section-spaced { margin-top: 34px; }
+    .warning-card { margin-top: 18px; border-color: var(--warn); background: var(--warn-soft); }
+    .policy-result { display: grid; gap: 10px; }
+    .policy-row { padding: 14px; border-left: 4px solid var(--line); background: var(--surface-2); }
+    .policy-row.pass { border-left-color: var(--accent); }
+    .policy-row.stop { border-left-color: var(--warn); }
+    .policy-row small { display: block; color: var(--muted); }
+
+    footer { padding: 30px 0 56px; color: var(--muted); font-size: 13px; }
+
+    @media (max-width: 800px) {
+      .scope, .principle-grid, .trade-grid, .quiz-grid, .simulator, .code-layout, .part-map, .architecture { grid-template-columns: 1fr; }
+      .flow { grid-template-columns: 1fr; }
+      .arrow { transform: rotate(90deg); justify-self: center; }
+      .checkpoint ul { columns: 1; }
+      .timeline { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 520px) {
+      .shell { width: min(100% - 20px, 1120px); }
+      main { padding-top: 40px; }
+      section { margin-top: 58px; }
+      .scope > div, .card { padding: 18px; }
+      .topbar { align-items: flex-start; flex-direction: column; justify-content: center; padding: 12px 0; gap: 2px; }
+      pre { padding: 16px; font-size: 12px; }
+      .trace-table { display: block; overflow-x: auto; }
+      .file-row { grid-template-columns: 1fr; gap: 4px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="shell topbar">
+      <div class="brand">LessonPlay · Code Review School</div>
+      <div class="progress"><strong>Part 1</strong> · Release safety boundary · Issue #111</div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <div class="eyebrow">Full Part 1 · Commit 24b12cc</div>
+    <h1>How LessonPlay decides whether generation is safe</h1>
+    <p class="lede">Part 1 creates one trusted boundary between messy deployment strings and the rest of the app. It answers four questions: where are we running, are the required secrets present, is generation switched on, and may this executor run generated code?</p>
+
+    <div class="scope" aria-label="Part 1 scope">
+      <div><strong>8 files changed</strong><span>One new configuration boundary, two production call sites, three test files, environment examples, and deployment notes.</span></div>
+      <div><strong>What this part does</strong><span>It establishes policy and refuses unsafe work. It does not yet install the real Vercel Sandbox backend.</span></div>
+      <div><strong>Success means</strong><span>You can trace a request from environment variables to either model execution, rejection, or executor refusal.</span></div>
+    </div>
+
+    <nav class="part-map" aria-label="Part 1 learning path">
+      <a href="#architecture"><small>Start here</small>Whole change</a>
+      <a href="#first-principles"><small>Lesson 1</small>Runtime mode</a>
+      <a href="#secrets"><small>Lesson 2</small>Required secrets</a>
+      <a href="#kill-switch"><small>Lesson 3</small>Kill switch</a>
+      <a href="#executor"><small>Lesson 4</small>Executor guard</a>
+      <a href="#cache"><small>Lesson 5</small>Validated cache</a>
+      <a href="#proof"><small>Lesson 6</small>Tests</a>
+      <a href="#files"><small>Finish</small>Files &amp; trade-offs</a>
+    </nav>
+
+    <section id="architecture">
+      <div class="eyebrow">00 · Mental model</div>
+      <h2>One boundary, two consumers</h2>
+      <p class="lede">The key idea is not the individual <code>if</code> statements. It is ownership: one module owns release policy, and the API route and bundler ask it for decisions.</p>
+      <div class="architecture" aria-label="Release configuration architecture">
+        <div class="flow-node"><small>Untrusted input</small><strong>process.env</strong><span>Strings set by a developer or Vercel</span></div>
+        <div class="arrow" aria-hidden="true">→</div>
+        <div class="flow-node center"><small>Trusted boundary</small><strong>release-configuration.ts</strong><span>Normalizes, validates, and returns policy</span></div>
+        <div class="arrow" aria-hidden="true">→</div>
+        <div>
+          <div class="flow-node"><small>Consumer A</small><strong>/api/chat</strong><span>May a new generation start?</span></div>
+          <div class="flow-node spaced"><small>Consumer B</small><strong>bundler</strong><span>May this executor run generated code?</span></div>
+        </div>
+      </div>
+      <div class="callout"><strong>Important boundary:</strong> Part 1 does not make the local child process safe. It makes production refuse that child process. The isolated Vercel Sandbox implementation arrives in a later part.</div>
+    </section>
+
+    <section id="whole-simulator">
+      <div class="eyebrow">00A · Whole-system simulator</div>
+      <h2>Change one condition and watch the policy react</h2>
+      <p class="lede">This combines all of Part 1. It shows why “configuration is valid,” “generation is enabled,” and “the executor is safe” are three different questions.</p>
+      <div class="simulator">
+        <div class="card controls">
+          <label>Resolved mode
+            <select id="policy-mode">
+              <option value="local">local</option>
+              <option value="preview">preview</option>
+              <option value="production" selected>production</option>
+            </select>
+          </label>
+          <label>Required secrets
+            <select id="policy-secrets">
+              <option value="complete" selected>all present</option>
+              <option value="missing">one or more missing</option>
+            </select>
+          </label>
+          <label>Generation switch
+            <select id="policy-generation">
+              <option value="on" selected>on</option>
+              <option value="off">off</option>
+            </select>
+          </label>
+          <label>Generated-code executor
+            <select id="policy-executor">
+              <option value="local" selected>local child process</option>
+              <option value="isolated">isolated sandbox</option>
+            </select>
+          </label>
+        </div>
+        <div class="policy-result" id="policy-result" aria-live="polite">
+          <div class="policy-row" id="policy-config"><small>1 · Configuration</small><strong></strong><span></span></div>
+          <div class="policy-row" id="policy-api"><small>2 · Chat API</small><strong></strong><span></span></div>
+          <div class="policy-row" id="policy-build"><small>3 · Game build</small><strong></strong><span></span></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="first-principles">
+      <div class="eyebrow">01 · Runtime mode</div>
+      <h2>Start with the problem, not TypeScript</h2>
+      <div class="principle-grid">
+        <article class="card">
+          <div class="number">1</div>
+          <h3>A running program receives strings</h3>
+          <p>Vercel and your terminal provide environment variables. They are just names and string values, such as <code>VERCEL_ENV=production</code>.</p>
+        </article>
+        <article class="card">
+          <div class="number">2</div>
+          <h3>Strings need meaning</h3>
+          <p>The rest of the app should not repeatedly interpret those strings. One function translates them into a small, trusted vocabulary.</p>
+        </article>
+        <article class="card">
+          <div class="number">3</div>
+          <h3>Order matters</h3>
+          <p>An explicit <code>RELEASE_MODE</code> override wins. If there is no valid override, the function asks Vercel. If neither answers, it chooses local.</p>
+        </article>
+        <article class="card">
+          <div class="number">4</div>
+          <h3>One answer drives later policy</h3>
+          <p>The rest of Part 1 uses the mode to require secrets, stop unsafe subprocesses, and decide whether production generation is allowed.</p>
+        </article>
+      </div>
+
+      <div class="flow" aria-label="Environment to configuration flow">
+        <div class="flow-node"><small>Raw outside world</small><strong>Environment variables</strong><span>Unvalidated strings</span></div>
+        <div class="arrow" aria-hidden="true">→</div>
+        <div class="flow-node"><small>Translation boundary</small><strong>resolveRuntimeMode</strong><span>One precedence rule</span></div>
+        <div class="arrow" aria-hidden="true">→</div>
+        <div class="flow-node"><small>Trusted app vocabulary</small><strong>local · preview · production</strong><span>Only three possibilities</span></div>
+      </div>
+    </section>
+
+    <section id="simulator">
+      <div class="eyebrow">01A · Try the rule</div>
+      <h2>Change the inputs and predict the answer</h2>
+      <p class="lede">The simulator below runs the same decision order as the real function. Try setting both variables to conflicting values.</p>
+      <div class="simulator">
+        <div class="card controls">
+          <label>
+            RELEASE_MODE — deliberate override
+            <select id="release-mode">
+              <option value="">not set</option>
+              <option value="local">local</option>
+              <option value="preview">preview</option>
+              <option value="production">production</option>
+              <option value="invalid">invalid value</option>
+            </select>
+          </label>
+          <label>
+            VERCEL_ENV — platform signal
+            <select id="vercel-env">
+              <option value="">not set</option>
+              <option value="development">development</option>
+              <option value="preview">preview</option>
+              <option value="production">production</option>
+              <option value="invalid">invalid value</option>
+            </select>
+          </label>
+          <p><strong>Rule:</strong> valid override → recognized Vercel value → local fallback.</p>
+        </div>
+        <div class="result" aria-live="polite">
+          <div class="result-label">Resolved runtime mode</div>
+          <div class="result-mode" id="result-mode">local</div>
+          <p id="result-reason">Neither input identifies a hosted deployment, so local is the default.</p>
+          <div class="decision-list" aria-label="Decision path">
+            <div class="decision" id="decision-override">1. Check RELEASE_MODE</div>
+            <div class="decision" id="decision-vercel">2. Check VERCEL_ENV</div>
+            <div class="decision" id="decision-fallback">3. Fall back to local</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="code">
+      <div class="eyebrow">01B · The exact code</div>
+      <h2>Read it in four small pieces</h2>
+      <p class="lede">This is the runtime-mode slice of Part 1. The next lessons continue through every executable behavior added by the commit.</p>
+
+      <div class="code-section">
+        <h3>Piece A — Allow exactly three answers</h3>
+        <div class="code-layout">
+          <div>
+            <div class="code-block"><pre><code>/** The three deployment shapes the product runs in. */
+export type RuntimeMode = 'local' | 'preview' | 'production'</code></pre></div>
+            <p class="code-caption">Source: <code>lib/config/release-configuration.ts</code></p>
+          </div>
+          <div class="notes">
+            <div class="note"><strong><code>type RuntimeMode</code></strong><span>Creates a name for the concept “where the app is running.”</span></div>
+            <div class="note"><strong>The <code>|</code> symbol means “or”</strong><span>A mode must be local, preview, or production. TypeScript rejects other values inside our code.</span></div>
+            <div class="note"><strong>Why not use any string?</strong><span>Because <code>'prodution'</code> would silently become a new accidental state. A finite union makes mistakes visible.</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="code-section">
+        <h3>Piece B — Describe environment input</h3>
+        <div class="code-layout">
+          <div>
+            <div class="code-block"><pre><code>type Env = Record&lt;string, string | undefined&gt;</code></pre></div>
+          </div>
+          <div class="notes">
+            <div class="note"><strong><code>Record&lt;string, ...&gt;</code></strong><span>An object whose keys are variable names such as <code>VERCEL_ENV</code>.</span></div>
+            <div class="note"><strong><code>string | undefined</code></strong><span>A variable can contain text, or it may not exist at all.</span></div>
+            <div class="note"><strong>Why pass this as an argument?</strong><span>The function can be tested with small fake environments instead of changing the computer’s real environment.</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="code-section">
+        <h3>Piece C — Resolve the mode</h3>
+        <div class="code-layout">
+          <div>
+            <div class="code-block"><pre><code>function resolveRuntimeMode(env: Env): RuntimeMode {
+  const override = env.RELEASE_MODE?.trim().toLowerCase()
+  if (
+    override === 'local' ||
+    override === 'preview' ||
+    override === 'production'
+  ) {
+    return override
+  }
+
+  const vercelEnv = env.VERCEL_ENV?.trim().toLowerCase()
+  if (vercelEnv === 'production') return 'production'
+  if (vercelEnv === 'preview') return 'preview'
+  return 'local'
+}</code></pre></div>
+          </div>
+          <div class="notes">
+            <div class="note"><strong>1. Normalize the override</strong><span><code>?.</code> means “only continue if the value exists.” <code>trim()</code> removes surrounding spaces. <code>toLowerCase()</code> makes <code>PRODUCTION</code> and <code>production</code> equivalent.</span></div>
+            <div class="note"><strong>2. Whitelist valid overrides</strong><span>The function returns the override only when it is one of the three allowed values. Invalid text is ignored.</span></div>
+            <div class="note"><strong>3. Ask Vercel next</strong><span>If there is no valid override, the platform’s <code>VERCEL_ENV</code> decides preview or production.</span></div>
+            <div class="note"><strong>4. Default to local</strong><span>A normal laptop has neither variable. Local is convenient for development and prevents every developer from needing deployment configuration.</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="code-section">
+        <h3>Piece D — Expose a validated public function</h3>
+        <div class="code-layout">
+          <div>
+            <div class="code-block"><pre><code>export function resolveReleaseConfiguration(
+  env: Env = process.env,
+): ReleaseConfiguration {
+  const mode = resolveRuntimeMode(env)
+
+  const missing = requiredKeysFor(mode).filter(
+    (key) =&gt; !isPresent(env[key]),
+  )
+  if (missing.length &gt; 0) {
+    throw new ReleaseConfigurationError(mode, missing)
+  }
+
+  return {
+    mode,
+    generationEnabled: resolveGenerationEnabled(env),
+    requiresIsolatedExecutor: mode === 'preview' || mode === 'production',
+  }
+}</code></pre></div>
+          </div>
+          <div class="notes">
+            <div class="note"><strong>Public entry point</strong><span><code>resolveRuntimeMode</code> is private. Other code asks for a complete <code>ReleaseConfiguration</code>, not a loose mode string.</span></div>
+            <div class="note"><strong>Default input</strong><span>Real application calls use <code>process.env</code>. Tests pass a fabricated object.</span></div>
+            <div class="note"><strong>Runtime slice</strong><span><code>const mode = resolveRuntimeMode(env)</code> is our trace. The following lessons explain the other returned fields.</span></div>
+            <div class="note"><strong>Why test through this wrapper?</strong><span>It tests the public behavior that application code actually consumes. Private helper refactors will not break tests unnecessarily.</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="trace">
+      <div class="eyebrow">04 · Follow real examples</div>
+      <h2>Trace the values like the computer</h2>
+      <div class="table-responsive"><table class="trace-table">
+        <thead><tr><th>Input</th><th>Step 1: override</th><th>Step 2: Vercel</th><th>Answer</th></tr></thead>
+        <tbody>
+          <tr><td><code>{}</code></td><td>Missing</td><td>Missing</td><td><strong>local</strong></td></tr>
+          <tr><td><code>{ VERCEL_ENV: 'preview' }</code></td><td>Missing</td><td>Recognized</td><td><strong>preview</strong></td></tr>
+          <tr><td><code>{ VERCEL_ENV: 'production' }</code></td><td>Missing</td><td>Recognized</td><td><strong>production</strong></td></tr>
+          <tr><td><code>{ RELEASE_MODE: 'local', VERCEL_ENV: 'production' }</code></td><td>Valid; return now</td><td>Never reached</td><td><strong>local</strong></td></tr>
+          <tr><td><code>{ RELEASE_MODE: 'wrong', VERCEL_ENV: 'preview' }</code></td><td>Invalid; ignore</td><td>Recognized</td><td><strong>preview</strong></td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="tests">
+      <div class="eyebrow">05 · The proof</div>
+      <h2>Tests are executable examples</h2>
+      <p class="lede">The test names tell us the promise. The assertions prove the returned mode. Hosted helpers contain fake secrets because the public wrapper also validates configuration; the next lesson explains why.</p>
+
+      <div class="code-layout">
+        <div>
+          <div class="code-block"><pre><code>describe('runtime mode resolution', () =&gt; {
+  it('is local when nothing marks a hosted deployment', () =&gt; {
+    expect(resolveReleaseConfiguration({}).mode).toBe('local')
+  })
+
+  it('maps VERCEL_ENV to preview and production', () =&gt; {
+    expect(
+      resolveReleaseConfiguration({
+        VERCEL_ENV: 'preview',
+        ...hostedSecrets(),
+      }).mode,
+    ).toBe('preview')
+
+    expect(
+      resolveReleaseConfiguration(productionEnv()).mode,
+    ).toBe('production')
+  })
+
+  it('lets RELEASE_MODE override the derived mode', () =&gt; {
+    expect(
+      resolveReleaseConfiguration({
+        RELEASE_MODE: 'local',
+        VERCEL_ENV: 'production',
+      }).mode,
+    ).toBe('local')
+  })
+})</code></pre></div>
+          <p class="code-caption">Source: <code>test/release-configuration.test.ts</code> at commit <code>24b12cc</code></p>
+        </div>
+        <div class="notes">
+          <div class="note"><strong>Test 1: default</strong><span>No deployment signals means local. This protects a clean developer setup.</span></div>
+          <div class="note"><strong>Test 2: platform mapping</strong><span>Vercel preview and production become the matching internal modes.</span></div>
+          <div class="note"><strong>Test 3: precedence</strong><span>The explicit override wins even when Vercel says production. This is intentional and powerful.</span></div>
+          <div class="note"><strong>What is not tested here?</strong><span>Whitespace, uppercase, and invalid override behavior are present in the function but do not have dedicated tests in this commit. That is a reasonable review question.</span></div>
+        </div>
+      </div>
+
+      <details>
+        <summary>Show the exact test helper context</summary>
+        <div class="inside">
+          <p>The public resolver refuses hosted modes with missing secrets. These helpers provide fake values so a runtime-mode test reaches the assertion. They do not connect to real services.</p>
+          <div class="code-block"><pre><code>function productionEnv(
+  overrides: Record&lt;string, string | undefined&gt; = {},
+) {
+  return {
+    VERCEL_ENV: 'production',
+    POSTGRES_URL: 'postgres://prod',
+    XAI_API_KEY: 'xai-prod',
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_live',
+    CLERK_SECRET_KEY: 'sk_live',
+    R2_S3_ENDPOINT: 'https://r2',
+    R2_ACCESS_KEY_ID: 'r2-key',
+    R2_SECRET_ACCESS_KEY: 'r2-secret',
+    R2_BUCKET_NAME: 'games',
+    R2_PUBLIC_BASE_URL: 'https://games.example',
+    NEXT_PUBLIC_APP_URL: 'https://app.example',
+    ...overrides,
+  }
+}
+
+function hostedSecrets() {
+  return {
+    POSTGRES_URL: 'postgres://dev',
+    XAI_API_KEY: 'xai-dev',
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test',
+    CLERK_SECRET_KEY: 'sk_test',
+  }
+}</code></pre></div>
+        </div>
+      </details>
+    </section>
+
+    <section id="secrets">
+      <div class="eyebrow">02 · Required secrets</div>
+      <h2>“Production” is not valid until its dependencies exist</h2>
+      <p class="lede">Knowing the mode is only the first step. A production process without its database, model key, authentication, or storage is a broken process. The resolver therefore throws instead of returning a half-valid configuration.</p>
+
+      <div class="code-section">
+        <h3>Step A — name the required values</h3>
+        <div class="code-layout">
+          <div class="code-block"><pre><code>const HOSTED_REQUIRED_KEYS = [
+  'POSTGRES_URL',
+  'XAI_API_KEY',
+  'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY',
+  'CLERK_SECRET_KEY',
+] as const
+
+const PRODUCTION_REQUIRED_KEYS = [
+  ...HOSTED_REQUIRED_KEYS,
+  'R2_S3_ENDPOINT',
+  'R2_ACCESS_KEY_ID',
+  'R2_SECRET_ACCESS_KEY',
+  'R2_BUCKET_NAME',
+  'R2_PUBLIC_BASE_URL',
+  'NEXT_PUBLIC_APP_URL',
+] as const</code></pre></div>
+          <div class="notes">
+            <div class="note"><strong>Hosted set</strong><span>Preview needs the database, Grok, and Clerk because it exercises authenticated generation.</span></div>
+            <div class="note"><strong>Production adds storage</strong><span>The public site must also publish artifacts and know its canonical URL.</span></div>
+            <div class="note"><strong><code>...HOSTED_REQUIRED_KEYS</code></strong><span>Spread means “copy every hosted key here.” Production is the hosted set plus public-only needs.</span></div>
+            <div class="note"><strong>Names, never values</strong><span>This source says what must exist. Secret values stay in Vercel, not Git.</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="table-responsive">
+        <table class="matrix">
+          <thead><tr><th>Capability</th><th>Local</th><th>Preview</th><th>Production</th></tr></thead>
+          <tbody>
+            <tr><td>Required key set</td><td>None</td><td>Hosted</td><td>Hosted + R2 + app URL</td></tr>
+            <tr><td>Missing value allowed</td><td class="yes">Yes, for flexible development</td><td class="no">No</td><td class="no">No</td></tr>
+            <tr><td>Whitespace counts as present</td><td class="no">No</td><td class="no">No</td><td class="no">No</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="code-section">
+        <h3>Step B — choose, check, and refuse</h3>
+        <div class="code-layout">
+          <div class="code-block"><pre><code>function requiredKeysFor(mode: RuntimeMode): readonly string[] {
+  switch (mode) {
+    case 'production':
+      return PRODUCTION_REQUIRED_KEYS
+    case 'preview':
+      return HOSTED_REQUIRED_KEYS
+    case 'local':
+      return []
+  }
+}
+
+function isPresent(value: string | undefined): boolean {
+  return typeof value === 'string' &amp;&amp; value.trim().length &gt; 0
+}
+
+const missing = requiredKeysFor(mode).filter(
+  (key) =&gt; !isPresent(env[key]),
+)
+if (missing.length &gt; 0) {
+  throw new ReleaseConfigurationError(mode, missing)
+}</code></pre></div>
+          <div class="notes">
+            <div class="note"><strong><code>switch</code></strong><span>Maps each of the three modes to its policy. Because <code>RuntimeMode</code> is finite, all cases are visible.</span></div>
+            <div class="note"><strong><code>filter</code></strong><span>Walk through required names and keep only those whose values are absent or blank.</span></div>
+            <div class="note"><strong>Throw</strong><span>Stop the caller immediately. No unsafe configuration object escapes.</span></div>
+            <div class="note"><strong>Fail closed</strong><span>When safety cannot be proven, refuse the operation. The opposite—guessing and continuing—is fail open.</span></div>
+          </div>
+        </div>
+      </div>
+
+      <details>
+        <summary>Show the exact configuration error class</summary>
+        <div class="inside">
+          <div class="code-block"><pre><code>export class ReleaseConfigurationError extends Error {
+  readonly mode: RuntimeMode
+  readonly missing: readonly string[]
+
+  constructor(mode: RuntimeMode, missing: readonly string[]) {
+    super(
+      `Release configuration for "${mode}" is incomplete. Missing required values: ${missing.join(
+        ', ',
+      )}.`,
+    )
+    this.name = 'ReleaseConfigurationError'
+    this.mode = mode
+    this.missing = missing
+  }
+}</code></pre></div>
+          <p>The error contains the missing <em>names</em> so deployment debugging is useful. It never includes secret values, so logs do not leak credentials.</p>
+        </div>
+      </details>
+    </section>
+
+    <section id="kill-switch">
+      <div class="eyebrow">03 · Generation kill switch</div>
+      <h2>Stop spending without taking games offline</h2>
+      <p class="lede"><code>GENERATION_ENABLED</code> controls only new model generation. Published games remain normal read-only artifacts. This separates an expensive write-like operation from cheap play/read paths.</p>
+
+      <div class="code-layout">
+        <div class="code-block"><pre><code>function resolveGenerationEnabled(env: Env): boolean {
+  const raw = env.GENERATION_ENABLED?.trim().toLowerCase()
+  return raw !== 'false' &amp;&amp; raw !== '0' &amp;&amp; raw !== 'off'
+}
+
+export class GenerationDisabledError extends Error {
+  constructor() {
+    super('Generation is currently disabled by the kill switch.')
+    this.name = 'GenerationDisabledError'
+  }
+}
+
+export function assertGenerationEnabled(
+  config: ReleaseConfiguration,
+): void {
+  if (!config.generationEnabled) {
+    throw new GenerationDisabledError()
+  }
+}</code></pre></div>
+        <div class="notes">
+          <div class="note"><strong>Default on</strong><span>Only three explicit off values disable generation. Missing or <code>true</code> means enabled.</span></div>
+          <div class="note"><strong>Why default on?</strong><span>Existing local setups continue working without a new environment variable.</span></div>
+          <div class="note"><strong>Cost of that choice</strong><span>A misspelled value such as <code>flase</code> leaves generation on. An allowlist of on-values would be stricter.</span></div>
+          <div class="note"><strong>Guard helper</strong><span>Code that wants exceptions can call <code>assertGenerationEnabled</code>; HTTP code can inspect the boolean and return a status.</span></div>
+        </div>
+      </div>
+
+      <h3 class="section-spaced">Where the API checks it</h3>
+      <div class="timeline" aria-label="Chat request timeline">
+        <div class="timeline-step"><small>1</small>Authenticate user</div>
+        <div class="timeline-step guard"><small>2 · guard</small>Resolve config; reject with 503</div>
+        <div class="timeline-step"><small>3</small>Validate request and create chat</div>
+        <div class="timeline-step guard"><small>4 · guard</small>Re-check before model</div>
+        <div class="timeline-step"><small>5</small>Call Grok and stream</div>
+      </div>
+
+      <div class="code-section">
+        <div class="code-layout">
+          <div class="code-block"><pre><code>// Call site 1: immediately after authentication
+let releaseConfig: ReleaseConfiguration
+try {
+  releaseConfig = getReleaseConfiguration()
+} catch (error) {
+  if (error instanceof ReleaseConfigurationError) {
+    return NextResponse.json(
+      { error: 'Generation is temporarily unavailable.' },
+      { status: 503 },
+    )
+  }
+  throw error
+}
+
+if (!releaseConfig.generationEnabled) {
+  return NextResponse.json(
+    { error: 'Generation is currently disabled.' },
+    { status: 503 },
+  )
+}
+
+// Call site 2: immediately before streamText(...)
+if (!releaseConfig.generationEnabled) {
+  return NextResponse.json(
+    { error: 'Generation is currently disabled.' },
+    { status: 503 },
+  )
+}</code></pre></div>
+          <div class="notes">
+            <div class="note"><strong>Why after auth?</strong><span>Unauthenticated callers still receive 401. The switch does not reveal application state to strangers.</span></div>
+            <div class="note"><strong>Why before chat creation?</strong><span>Rejected generation creates no database row and reaches no billable model call.</span></div>
+            <div class="note"><strong>Why two checks?</strong><span>The intended architecture anticipates admission and execution becoming separate steps. Both boundaries should defend themselves.</span></div>
+            <div class="note"><strong>Current limitation</strong><span>Both checks read the same cached object in one process, so flipping the environment between them cannot change the result today. The second check is future-facing defense, not live reloading.</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="executor">
+      <div class="eyebrow">04 · Executor guard</div>
+      <h2>Generated code is untrusted code</h2>
+      <p class="lede">The model writes game source. Building that source may execute plugins or tools. A local child process shares too much with its host, so public production must only use an executor that declares real isolation.</p>
+
+      <div class="code-layout">
+        <div class="code-block"><pre><code>export interface ExecutorDescriptor {
+  readonly name: string
+  readonly isolated: boolean
+}
+
+export class UnsafeExecutorError extends Error {
+  readonly mode: RuntimeMode
+  readonly executorName: string
+
+  constructor(mode: RuntimeMode, executorName: string) {
+    super(
+      `Executor "${executorName}" is not isolated and cannot run generated code in "${mode}".`,
+    )
+    this.name = 'UnsafeExecutorError'
+    this.mode = mode
+    this.executorName = executorName
+  }
+}
+
+export function assertExecutorAllowed(
+  config: ReleaseConfiguration,
+  executor: ExecutorDescriptor,
+): void {
+  if (config.requiresIsolatedExecutor &amp;&amp; !executor.isolated) {
+    throw new UnsafeExecutorError(config.mode, executor.name)
+  }
+}</code></pre></div>
+        <div class="notes">
+          <div class="note"><strong>Descriptor, not implementation</strong><span>The release module needs only a name and isolation claim. It does not import or understand Vercel Sandbox.</span></div>
+          <div class="note"><strong>Policy</strong><span>Hosted modes require isolation. Only local development permits the child-process backend.</span></div>
+          <div class="note"><strong>Dependency direction</strong><span>The bundler gives the executor descriptor to policy. The policy module stays small and does not depend on the giant bundler.</span></div>
+          <div class="note"><strong>Trust caveat</strong><span><code>isolated: true</code> is a declaration, not cryptographic proof. The executor factory must set it honestly and code review must protect that boundary.</span></div>
+        </div>
+      </div>
+
+      <div class="code-section">
+        <h3>The single bundler call site</h3>
+        <div class="code-layout">
+          <div class="code-block"><pre><code>export async function bundleLearnLoopDraft({
+  revision,
+  title,
+  tempParentDir = os.tmpdir(),
+  sandbox = resolveGeneratedCodeSandbox(),
+}: BundleLearnLoopDraftInput) {
+  const kind = revision.projectKind
+
+  assertExecutorAllowed(getReleaseConfiguration(), sandbox)
+
+  resolveProjectContract(kind)
+  // Only after the guard: inspect files, create temp directory,
+  // run generated code, build, verify hash, and return HTML.
+}</code></pre></div>
+          <div class="notes">
+            <div class="note"><strong>Order is the security feature</strong><span>The assertion occurs before the temp directory and before generated code. Refusal has no untrusted side effects.</span></div>
+            <div class="note"><strong>Injected sandbox</strong><span>Tests can pass a fake executor, while production uses the default resolver. Both paths cross the same guard.</span></div>
+            <div class="note"><strong>What Part 1 guarantees</strong><span>Production + non-isolated = throw.</span></div>
+            <div class="note"><strong>What it does not guarantee</strong><span>It does not create a container or microVM. That is why production could not generate until the later sandbox part was added.</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="cache">
+      <div class="eyebrow">05 · Validated snapshot</div>
+      <h2>Resolve once, then share one answer</h2>
+      <div class="code-layout">
+        <div class="code-block"><pre><code>export interface ReleaseConfiguration {
+  readonly mode: RuntimeMode
+  readonly generationEnabled: boolean
+  readonly requiresIsolatedExecutor: boolean
+}
+
+let cached: ReleaseConfiguration | undefined
+
+export function getReleaseConfiguration(): ReleaseConfiguration {
+  cached ??= resolveReleaseConfiguration()
+  return cached
+}
+
+export function resetReleaseConfigurationForTest(): void {
+  cached = undefined
+}</code></pre></div>
+        <div class="notes">
+          <div class="note"><strong>Snapshot</strong><span>The object records the release answer at one moment. <code>readonly</code> prevents callers from modifying its fields.</span></div>
+          <div class="note"><strong><code>??=</code></strong><span>Assign only if <code>cached</code> is currently missing. The first caller resolves; later callers reuse.</span></div>
+          <div class="note"><strong>Benefit</strong><span>All code in one server process agrees, validation is not repeated, and callers cannot drift.</span></div>
+          <div class="note"><strong>Trade-off</strong><span>Environment changes do not take effect inside an already-running process. On Vercel, changing environment configuration normally creates/restarts deployments, so this fits the platform.</span></div>
+          <div class="note"><strong>Test reset</strong><span>Tests deliberately clear the process cache before changing fake environment values.</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="proof">
+      <div class="eyebrow">06 · Proof through tests</div>
+      <h2>Three test layers prove three boundaries</h2>
+      <div class="principle-grid">
+        <article class="card"><div class="number">1</div><h3>Pure policy tests</h3><p><code>release-configuration.test.ts</code> fabricates environment objects and proves modes, missing secrets, executor policy, and kill-switch parsing.</p></article>
+        <article class="card"><div class="number">2</div><h3>HTTP behavior tests</h3><p><code>chat-kill-switch.test.ts</code> drives the real config through <code>process.env</code> and proves a disabled request returns 503 before chat or model work.</p></article>
+        <article class="card"><div class="number">3</div><h3>Bundler integration test</h3><p><code>bundler-executor-guard.test.ts</code> passes a fake non-isolated executor and proves production refuses it before a build.</p></article>
+        <article class="card"><div class="number">4</div><h3>Why multiple layers?</h3><p>A helper test proves policy logic. Call-site tests prove that real entry points actually use that policy in the correct order.</p></article>
+      </div>
+
+      <details>
+        <summary>Show every behavior Part 1 tests</summary>
+        <div class="inside">
+          <ul>
+            <li>No deployment signal resolves to local.</li>
+            <li><code>VERCEL_ENV</code> maps to preview and production.</li>
+            <li><code>RELEASE_MODE</code> overrides the derived mode.</li>
+            <li>Only production requires an isolated executor.</li>
+            <li>A fully configured production environment resolves.</li>
+            <li>All missing production values are named without leaking a secret.</li>
+            <li>Local mode requires no hosted secrets.</li>
+            <li>Production rejects a local executor and accepts an isolated one.</li>
+            <li>Local accepts a local executor.</li>
+            <li>Generation defaults on; <code>false</code>, <code>0</code>, and <code>off</code> turn it off.</li>
+            <li>The generation assertion throws only when off.</li>
+            <li>Configuration still resolves when generation is off, preserving read paths.</li>
+            <li>The chat route returns 503 and performs no model work when off.</li>
+            <li>The chat route reaches the model when on.</li>
+            <li>The bundler refuses a non-isolated production executor.</li>
+          </ul>
+        </div>
+      </details>
+    </section>
+
+    <section id="files">
+      <div class="eyebrow">07 · Complete change map</div>
+      <h2>Every file in Part 1 has one job</h2>
+      <div class="file-list">
+        <div class="file-row"><code>lib/config/release-configuration.ts</code><span>Owns all release policy: mode, required configuration, generation state, caching, and executor permission.</span></div>
+        <div class="file-row"><code>app/api/chat/route.ts</code><span>Consumes the policy at admission and before the paid model call.</span></div>
+        <div class="file-row"><code>lib/agent/learn-loop-bundler.ts</code><span>Consumes executor policy before any generated source is written or run.</span></div>
+        <div class="file-row"><code>test/release-configuration.test.ts</code><span>Proves the pure policy matrix.</span></div>
+        <div class="file-row"><code>test/chat-kill-switch.test.ts</code><span>Proves the HTTP boundary returns 503 without work.</span></div>
+        <div class="file-row"><code>test/bundler-executor-guard.test.ts</code><span>Proves the real bundler entry refuses unsafe production execution.</span></div>
+        <div class="file-row"><code>.env.example</code><span>Teaches developers the two new controls without committing secret values.</span></div>
+        <div class="file-row"><code>docs/deployment.md</code><span>Records branch roles, mode behavior, Vercel values, domains, kill-switch operation, and manual migrations.</span></div>
+      </div>
+      <div class="callout"><strong>How to review the actual PR:</strong> read the configuration file first, then its pure tests, then the two tiny call-site diffs, then their integration tests, and finish with deployment documentation. That order goes from policy → proof → wiring → operations.</div>
+    </section>
+
+    <section id="tradeoffs">
+      <div class="eyebrow">08 · Why this design?</div>
+      <h2>The trade-offs, stated honestly</h2>
+      <div class="trade-grid">
+        <article class="card trade-good">
+          <h3>What we gain</h3>
+          <ul>
+            <li>Every caller shares one definition of production.</li>
+            <li>The decision is pure and easy to test with plain objects.</li>
+            <li>TypeScript limits internal states to three known values.</li>
+            <li>Later security policy can depend on one validated configuration.</li>
+            <li>Local development works without Vercel variables.</li>
+          </ul>
+        </article>
+        <article class="card trade-cost">
+          <h3>What it costs</h3>
+          <ul>
+            <li>The central file becomes important and must stay understandable.</li>
+            <li>A valid <code>RELEASE_MODE</code> can override Vercel, including production.</li>
+            <li>Unknown values eventually become local rather than throwing.</li>
+            <li>Tests using the public wrapper need hosted secret fixtures.</li>
+            <li>Changing the three-mode vocabulary affects several later policies.</li>
+          </ul>
+        </article>
+      </div>
+
+      <div class="card warning-card">
+        <h3>The important security trade-off</h3>
+        <p>Defaulting to local makes development effortless. The cost is that an unrecognized deployment signal does not automatically fail closed. On Vercel, <code>VERCEL_ENV</code> is controlled by the platform, and production can also set <code>RELEASE_MODE=production</code> explicitly. A stricter alternative would throw whenever a deployment-looking environment has an unknown mode.</p>
+        <p><strong>Review question:</strong> Is developer convenience worth that fallback, or should hosted environments fail closed? The current code chooses convenience plus explicit production configuration.</p>
+      </div>
+    </section>
+
+    <section id="quiz">
+      <div class="eyebrow">09 · Check your understanding</div>
+      <h2>Do not move on until you can answer these</h2>
+      <div class="quiz-grid">
+        <article class="card quiz">
+          <h3>Why is <code>resolveRuntimeMode</code> not exported?</h3>
+          <button type="button" data-answer="answer-1">Reveal answer</button>
+          <div class="answer" id="answer-1">Callers should consume one complete, validated release configuration. Keeping the helper private prevents other modules from bypassing validation and creating a second configuration path.</div>
+        </article>
+        <article class="card quiz">
+          <h3>Why does missing production configuration throw?</h3>
+          <button type="button" data-answer="answer-2">Reveal answer</button>
+          <div class="answer" id="answer-2">A partially configured production process cannot safely fulfill its promises. Throwing prevents a half-valid object from reaching the API or bundler and names the operational fix.</div>
+        </article>
+        <article class="card quiz">
+          <h3>Why does generation-off remain valid configuration?</h3>
+          <button type="button" data-answer="answer-3">Reveal answer</button>
+          <div class="answer" id="answer-3">Disabled generation is an operating state, not broken configuration. The app must still serve existing games and other read paths while new model work is stopped.</div>
+        </article>
+        <article class="card quiz">
+          <h3>Why must the executor assertion run first?</h3>
+          <button type="button" data-answer="answer-4">Reveal answer</button>
+          <div class="answer" id="answer-4">If generated files were written or executed first, the security decision would arrive after the dangerous side effect. Refusal must precede contact with untrusted code.</div>
+        </article>
+        <article class="card quiz">
+          <h3>Why cache the configuration?</h3>
+          <button type="button" data-answer="answer-5">Reveal answer</button>
+          <div class="answer" id="answer-5">One process gets one validated answer. Callers cannot disagree, and validation is not repeated. The cost is that environment changes require a restarted process or redeployment.</div>
+        </article>
+        <article class="card quiz">
+          <h3>Does Part 1 provide a sandbox?</h3>
+          <button type="button" data-answer="answer-6">Reveal answer</button>
+          <div class="answer" id="answer-6">No. It adds the rule that production requires one and refuses the existing non-isolated child process. A later part supplies the Vercel Sandbox adapter.</div>
+        </article>
+      </div>
+    </section>
+
+    <div class="checkpoint">
+      <h2>Part 1 is understood when you can explain:</h2>
+      <p>Try saying these aloud without looking at the code. If one feels fuzzy, return to that lesson before reviewing Part 2.</p>
+      <ul>
+        <li>Why raw environment strings need one policy boundary.</li>
+        <li>How the three runtime modes are resolved.</li>
+        <li>Why hosted modes require named secrets.</li>
+        <li>What “fail closed” means here.</li>
+        <li>Why generation-off is still valid configuration.</li>
+        <li>Why the API guard comes before database/model work.</li>
+        <li>Why production refuses the local child process.</li>
+        <li>Why executor order matters more than the error class.</li>
+        <li>What the cached snapshot gains and costs.</li>
+        <li>Why pure tests and call-site tests are both needed.</li>
+        <li>What Part 1 guarantees.</li>
+        <li>What the later sandbox part still has to provide.</li>
+      </ul>
+    </div>
+  </main>
+
+  <footer class="shell">Based on commit <code>24b12cc</code> · Full scope of Issue #111: release boundary, kill switch, production executor refusal, tests, and deployment contract.</footer>
+
+  <script>
+    const releaseSelect = document.getElementById('release-mode')
+    const vercelSelect = document.getElementById('vercel-env')
+    const resultMode = document.getElementById('result-mode')
+    const resultReason = document.getElementById('result-reason')
+    const decisions = {
+      override: document.getElementById('decision-override'),
+      vercel: document.getElementById('decision-vercel'),
+      fallback: document.getElementById('decision-fallback'),
+    }
+
+    function isMode(value) {
+      return value === 'local' || value === 'preview' || value === 'production'
+    }
+
+    function updateSimulator() {
+      const override = releaseSelect.value.trim().toLowerCase()
+      const vercel = vercelSelect.value.trim().toLowerCase()
+      Object.values(decisions).forEach((node) => node.classList.remove('active'))
+
+      let mode
+      let reason
+      if (isMode(override)) {
+        mode = override
+        reason = `RELEASE_MODE is a valid explicit override, so VERCEL_ENV is not consulted.`
+        decisions.override.classList.add('active')
+      } else if (vercel === 'production' || vercel === 'preview') {
+        mode = vercel
+        reason = override
+          ? `RELEASE_MODE is invalid and ignored. VERCEL_ENV provides the recognized ${vercel} mode.`
+          : `There is no override. VERCEL_ENV provides the recognized ${vercel} mode.`
+        decisions.override.classList.add('active')
+        decisions.vercel.classList.add('active')
+      } else {
+        mode = 'local'
+        reason = override || vercel
+          ? 'Neither input contains a recognized deployment mode, so the function falls back to local.'
+          : 'Neither input identifies a hosted deployment, so local is the default.'
+        decisions.override.classList.add('active')
+        decisions.vercel.classList.add('active')
+        decisions.fallback.classList.add('active')
+      }
+
+      resultMode.textContent = mode
+      resultReason.textContent = reason
+    }
+
+    releaseSelect.addEventListener('change', updateSimulator)
+    vercelSelect.addEventListener('change', updateSimulator)
+    updateSimulator()
+
+    const policyControls = {
+      mode: document.getElementById('policy-mode'),
+      secrets: document.getElementById('policy-secrets'),
+      generation: document.getElementById('policy-generation'),
+      executor: document.getElementById('policy-executor'),
+    }
+    const policyRows = {
+      config: document.getElementById('policy-config'),
+      api: document.getElementById('policy-api'),
+      build: document.getElementById('policy-build'),
+    }
+
+    function setPolicyRow(row, state, title, explanation) {
+      row.classList.remove('pass', 'stop')
+      row.classList.add(state)
+      row.querySelector('strong').textContent = title
+      row.querySelector('span').textContent = ` — ${explanation}`
+    }
+
+    function updatePolicySimulator() {
+      const mode = policyControls.mode.value
+      const secretsMissing = policyControls.secrets.value === 'missing'
+      const generationOff = policyControls.generation.value === 'off'
+      const localExecutor = policyControls.executor.value === 'local'
+      const hosted = mode === 'preview' || mode === 'production'
+
+      if (hosted && secretsMissing) {
+        setPolicyRow(policyRows.config, 'stop', 'FAIL', 'resolver throws ReleaseConfigurationError')
+        setPolicyRow(policyRows.api, 'stop', '503', 'chat refuses because no valid config exists')
+        setPolicyRow(policyRows.build, 'stop', 'NOT REACHED', 'no policy object is allowed to escape')
+        return
+      }
+
+      setPolicyRow(policyRows.config, 'pass', 'VALID', `${mode} configuration is resolved`)
+
+      if (generationOff) {
+        setPolicyRow(policyRows.api, 'stop', '503', 'new generation is disabled; existing games still play')
+        setPolicyRow(policyRows.build, 'stop', 'NOT REACHED', 'this request never starts model or build work')
+        return
+      }
+
+      setPolicyRow(policyRows.api, 'pass', 'ADMITTED', 'the request may reach the Grok model step')
+
+      if (hosted && localExecutor) {
+        setPolicyRow(policyRows.build, 'stop', 'REFUSED', `${mode} requires an isolated executor`)
+      } else {
+        setPolicyRow(policyRows.build, 'pass', 'ALLOWED', hosted
+          ? 'the executor declares isolation'
+          : `${mode} permits the development executor`)
+      }
+    }
+
+    Object.values(policyControls).forEach((control) => {
+      control.addEventListener('change', updatePolicySimulator)
+    })
+    updatePolicySimulator()
+
+    document.querySelectorAll('[data-answer]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const answer = document.getElementById(button.dataset.answer)
+        const visible = answer.classList.toggle('visible')
+        button.textContent = visible ? 'Hide answer' : 'Reveal answer'
+      })
+    })
+  </script>
+</body>
+</html>

@@ -17,10 +17,46 @@ A third execution, `learn-loop-judge-worker.mjs`, runs behind the same seam but
 is deliberately **not** an untrusted one — see the next section.
 
 Both untrusted executions take generated files as input, and a generated file
-can be malicious or prompt-injected. Since #104 all call sites go through
-exactly one interface, `SandboxAdapter`, so the isolation mechanism is a single
-swap and the gate and bundler never touch process APIs. There is exactly one
-`execFile` call in `my-app/lib`, and it lives inside the adapter.
+can be malicious or prompt-injected. All call sites go through exactly one
+interface, `SandboxAdapter`, so the isolation mechanism is a single swap and the
+gate and bundler never touch process APIs. There is exactly one `execFile` call
+in `my-app/lib`, and it lives inside the local adapter.
+
+## The build session
+
+A build is not one execution; it is three (extract, judge, bundle) against one
+shared project tree, then one artifact read back out. A local child process can
+share the host filesystem across those steps, but an isolated microVM cannot —
+its filesystem is on the far side of a boundary. So the seam is a *session*:
+
+- `SandboxAdapter.openBuild({ project, limits })` stands up an environment with a
+  versioned runtime plus the writable project, and returns a `SandboxBuild`.
+- `SandboxBuild` exposes `appRoot` / `workspaceRoot` / `projectDir` (paths
+  *inside* that environment), `run(request)`, `readArtifact(rel)`, and `close()`.
+- `bundleLearnLoopDraft` opens one build, runs the gate and bundler, reads
+  `bundle.html`, verifies its hash, and calls `close()` in a `finally`.
+
+The caller never assumes a monorepo layout: it learns where the runtime and the
+project live from the build. That is what lets the same call site drive a local
+temp directory or a remote Firecracker microVM.
+
+**Review order** (per issue #104): the `SandboxAdapter` / `SandboxBuild`
+contract in `generated-code-sandbox.ts`; the `sandbox/vercel-sandbox.ts` adapter;
+production selection and the fail-closed guard (`selectDefaultSandbox` here plus
+`assertExecutorAllowed` in `release-configuration.ts`); the integration probes in
+`test/vercel-sandbox-integration.test.ts`; and finally the call-site changes in
+`learn-loop-bundler.ts`.
+
+## Delivering the per-run key without stdin
+
+The gate key travels on **stdin** for a local child process — a stream the
+harness drains and closes before any generated module evaluates. Vercel
+Sandbox's `runCommand` exposes no stdin, so the isolated adapter writes the
+`{ key, … }` request to a file, names it in `GATE_CHANNEL_REQUEST_PATH`, and the
+worker reads *and unlinks* that file at startup, before it resolves a single
+generated module (see `gate-channel.mjs`). The path is not secret; the key inside
+is, and it is gone from the filesystem before any generated code — which only
+runs later, in the same process — could look for it.
 
 ## Evaluation domain vs judging domain
 
@@ -127,50 +163,55 @@ hosted public generation:
 The adapter reports this as `isolated: false` with a per-property `guarantees`
 map, and a test asserts it, so the gap cannot quietly be forgotten.
 
-## Candidate real backends
+## The Vercel Sandbox backend
 
-Not to be hand-rolled. Two established options, chosen at implementation time:
+Production runs `createVercelSandbox` (`sandbox/vercel-sandbox.ts`): a fresh
+Firecracker microVM per build, prepared with a fixed runtime payload. It is the
+only module that knows the `@vercel/sandbox` SDK exists. `resolveGeneratedCodeSandbox`
+selects it in `production` mode and the local child process in every other mode;
+`assertExecutorAllowed` is the fail-closed backstop that refuses a non-isolated
+backend in production even if selection were ever wrong.
 
-- **E2B / Firecracker microVMs** — hardware-level isolation per execution, a
-  documented limits API (vCPU, memory, timeout), and disposable environments.
-  Strongest boundary; adds a vendor dependency and per-execution latency.
-- **Vercel Sandbox** — Firecracker microVMs on the platform the app already
-  deploys to, so the operational story and identity model match the rest of
-  LessonPlay. Runtime/limit ceilings are the platform's.
+How each guarantee is met:
 
-Reference point: comparable products treat generated code as untrusted by
-default — Cloudflare's vibesdk runs it in isolated Containers, E2B in
-Firecracker microVMs — as a hard requirement before public hosting.
+| Property | Enforced by |
+| :-- | :-- |
+| network-disabled | trusted setup may reach only npm; policy changes to `deny-all` before generated code |
+| no-secrets-in-environment | workers get only fixed runtime variables and a keyfile path; SDK auth stays on the host |
+| restricted-imports | only the four pinned build dependencies and engine are installed; runtime egress is denied |
+| cpu-limit / memory-limit | `resources.vcpus` (2 GB RAM per vCPU) |
+| process-limit | `ulimit -u` wrapping each worker |
+| output-size-cap | a capped stream that aborts the command past the limit |
+| time-limit | a whole-build VM timeout plus a per-run abort |
+| read-only-filesystem | setup makes the runtime root-owned/read-only and runs workers as a dedicated user |
+| descendant-teardown | `stop()` destroys the microVM and everything in it |
 
-## What a real backend must satisfy
+### The versioned, self-contained runtime
 
-Before it may replace the local one:
-
-1. `isolated: true`, with every `guarantees` key it claims actually true.
-2. Egress denied by default; any allowance is an explicit, reviewed exception.
-3. Root filesystem read-only; only `limits.filesystem.writablePaths` writable;
-   the environment built from the backend's own base image plus the declared
-   payload — no host variables at all (the allowlist should shrink to nothing).
-4. Enforced CPU, memory, process and wall-clock limits, with `memory-limit` and
-   `process-limit` surfaced as those failure kinds rather than a generic crash.
-5. Guaranteed teardown of the environment and every descendant process,
-   including on parent crash.
-6. Failure reasons free of vendor internals, request ids, and host paths.
+The microVM does **not** rely on a monorepo layout. `sandbox-runtime.ts` declares
+the exact workers, engine tree, four dependency versions, remote paths, and a
+manually bumped `SANDBOX_RUNTIME_VERSION`. The adapter uploads that payload to a
+plain Node 24 sandbox, installs it during trusted setup, changes the firewall to
+deny-all, locks the runtime read-only, and only then runs generated modules.
+This deliberately avoids snapshot infrastructure in the tracer slice; a
+snapshot can replace setup later without changing the application-facing seam.
 
 ## Required security review — handoff
 
 **A security-focused review of this seam is required before hosted public
-generation is enabled** (issue #104, user story 10). The review is not on the
-adapter's code alone; it must cover:
+generation is enabled** (issue #104, user story 10). It must cover:
 
-- the chosen backend's configuration (network policy, filesystem mounts, image
-  contents, limit enforcement, teardown), verified by integration checks against
-  the real backend rather than unit tests;
-- that no credential reachable by the app is reachable from inside an execution;
+- the microVM configuration (deny-all egress, read-only runtime, `ulimit`,
+  output cap, timeout, `stop()` teardown), verified by
+  `test/vercel-sandbox-integration.test.ts` against a real microVM — that suite
+  is skipped without credentials and paid infrastructure;
+- that no credential reachable by the app is reachable from inside an execution
+  (only a keyfile path and `NODE_ENV` cross the boundary);
 - that the artifact returned from the sandbox (`bundle.html`) is treated as
-  untrusted data on the way back out;
-- that the local child-process backend cannot be selected in a hosted
-  environment.
+  untrusted data on the way back out (the parent re-hashes what it reads);
+- that the local child-process backend cannot be selected in production
+  (`selectDefaultSandbox` + `assertExecutorAllowed`).
 
-Until that review has happened, LessonPlay's generation path is for **trusted
-local development only**.
+**Residual risk.** The real integration suite needs paid Vercel credentials, so
+the repository can prove adapter behavior locally but cannot prove provider-side
+network, memory, and filesystem enforcement in free unit tests.

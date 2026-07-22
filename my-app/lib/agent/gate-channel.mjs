@@ -33,7 +33,23 @@
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { writeSync as fsWriteSync } from 'node:fs'
+import { readFileSync, unlinkSync, writeSync as fsWriteSync } from 'node:fs'
+
+/**
+ * Env var naming a file that holds the parent's private request, used only when
+ * a backend cannot give the worker a real stdin.
+ *
+ * A local child process reads the request off **stdin** — the one channel a
+ * harness can drain and close before evaluating anything untrusted. Vercel
+ * Sandbox's `runCommand` exposes no stdin, so the isolated adapter writes the
+ * request to a file inside the microVM and names it here. The *name* is not a
+ * secret; the key inside the file is, and `readGateChannelRequest` unlinks the
+ * file the instant it has read it — before a single generated module is
+ * resolved — so the drain-once property is preserved: no generated code that
+ * later runs in this process can open the file by path, and nothing has been
+ * spawned yet that could have raced it.
+ */
+export const GATE_CHANNEL_REQUEST_PATH_ENV = 'GATE_CHANNEL_REQUEST_PATH'
 
 /** Wire marker. Versioned so the parent never accepts an older framing. */
 export const GATE_ENVELOPE_PREFIX = 'LL-GATE-ENVELOPE/1'
@@ -141,7 +157,7 @@ export function openGateEnvelope(key, output) {
  * @returns {Promise<{ key: string, [k: string]: unknown } | null>}
  */
 export async function readGateChannelRequest() {
-  const raw = await readStdin()
+  const raw = readRequestFile() ?? (await readStdin())
 
   let request
   try {
@@ -151,6 +167,38 @@ export async function readGateChannelRequest() {
   }
 
   return typeof request?.key === 'string' && request.key.length > 0 ? request : null
+}
+
+/**
+ * If a request file was declared, read it and unlink it immediately — the read
+ * and the unlink happen here, at worker startup, before any generated module is
+ * imported. Returns `null` when no file was declared (the local stdin path) or
+ * when it cannot be read, which makes the run unreportable and therefore
+ * refused.
+ *
+ * @returns {string | null}
+ */
+function readRequestFile() {
+  const requestPath = process.env[GATE_CHANNEL_REQUEST_PATH_ENV]
+  if (!requestPath) {
+    return null
+  }
+
+  try {
+    const raw = readFileSync(requestPath, 'utf8')
+    return raw
+  } catch {
+    return null
+  } finally {
+    // Remove the key from the filesystem before anything untrusted can look for
+    // it. A failure here is not allowed to leak the file: force removal, ignore
+    // the result.
+    try {
+      unlinkSync(requestPath)
+    } catch {
+      // Nothing else to do; the isolated microVM is torn down after the run.
+    }
+  }
 }
 
 /** @returns {Promise<string>} */

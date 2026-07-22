@@ -511,6 +511,46 @@ describe('PublicationWorkflow', () => {
     ).toBeUndefined()
   })
 
+  it('preserves the original publication error when recording the failure also loses the database', async () => {
+    const store = createInMemoryPublicationStore()
+    const commitError = new Error(
+      'write CONNECTION_CLOSED aws-1-ap-northeast-1.pooler.supabase.com:6543',
+    )
+    const recordError = new Error('database is still unavailable')
+    const markFailed = vi.fn(async () => {
+      throw recordError
+    })
+    const workflow = createPublicationWorkflow({
+      store: {
+        ...store,
+        commitReady: vi.fn(async () => {
+          throw commitError
+        }),
+        markFailed,
+      },
+      uploadHtml: vi.fn(async () => ({ url: DEMO_URL })),
+    })
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    try {
+      const result = await workflow.publish(publishInput())
+
+      expect(result).toMatchObject({
+        status: 'failed',
+        failedStage: 'uploading',
+        failureReason: commitError.message,
+        cause: commitError,
+      })
+      expect(markFailed).toHaveBeenCalledOnce()
+      expect(consoleError).toHaveBeenCalledWith(
+        'Failed to record publication failure',
+        recordError,
+      )
+    } finally {
+      consoleError.mockRestore()
+    }
+  })
+
   it('records a reason and an abandoned-object record on a failed attempt', async () => {
     const upload = vi.fn(async () => {
       throw new Error('r2 is down')

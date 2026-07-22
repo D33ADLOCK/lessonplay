@@ -1,4 +1,89 @@
-import type { ExperimentVisual } from "../model/experimentLab";
+import type { CSSProperties } from "react";
+import type {
+  ExperimentReadout,
+  ExperimentVisual,
+} from "../model/experimentLab";
+
+const COLOUR_TOKENS = [
+  {
+    words: ["colourless", "colorless", "clear", "transparent"],
+    top: "rgba(88, 180, 232, 0.22)",
+    bottom: "rgba(37, 99, 135, 0.16)",
+    glow: "rgba(120, 205, 255, 0.2)",
+  },
+  {
+    words: ["pink"],
+    top: "#ff8acb",
+    bottom: "#b83280",
+    glow: "rgba(255, 138, 203, 0.45)",
+  },
+  {
+    words: ["purple", "violet"],
+    top: "#d56bd0",
+    bottom: "#8e2f9a",
+    glow: "rgba(213, 107, 208, 0.4)",
+  },
+  {
+    words: ["blue"],
+    top: "#5ca9ff",
+    bottom: "#174ea6",
+    glow: "rgba(92, 169, 255, 0.45)",
+  },
+  {
+    words: ["red"],
+    top: "#ff6b6b",
+    bottom: "#a71930",
+    glow: "rgba(255, 107, 107, 0.45)",
+  },
+  {
+    words: ["green"],
+    top: "#68d391",
+    bottom: "#18794e",
+    glow: "rgba(104, 211, 145, 0.42)",
+  },
+  {
+    words: ["yellow"],
+    top: "#ffe066",
+    bottom: "#b7791f",
+    glow: "rgba(255, 224, 102, 0.42)",
+  },
+  {
+    words: ["orange"],
+    top: "#ffad66",
+    bottom: "#c45100",
+    glow: "rgba(255, 173, 102, 0.42)",
+  },
+  {
+    words: ["white"],
+    top: "#f4f7fb",
+    bottom: "#cbd5e1",
+    glow: "rgba(244, 247, 251, 0.42)",
+  },
+  {
+    words: ["black", "dark"],
+    top: "#4b5563",
+    bottom: "#111827",
+    glow: "rgba(75, 85, 99, 0.4)",
+  },
+] as const;
+
+function colourReadoutStyle(
+  readout: ExperimentReadout | undefined,
+): CSSProperties | undefined {
+  if (readout?.kind !== "color") return undefined;
+
+  const value = readout.value.trim().toLowerCase();
+  const tokens = COLOUR_TOKENS.find(({ words }) =>
+    words.some((word) => value.includes(word)),
+  );
+  if (!tokens) return undefined;
+
+  return {
+    "--xl-colour-top": tokens.top,
+    "--xl-colour-bottom": tokens.bottom,
+    "--xl-colour-glow": tokens.glow,
+  } as CSSProperties;
+}
 
 /**
  * The hero of an ExperimentLab game: a glowing beaker in a dark lab. The Tyndall
@@ -24,10 +109,10 @@ export function Beaker({
   /** Short gas token chipped onto the escaping bubbles, e.g. "H₂". */
   readonly gasLabel?: string;
   /**
-   * The number to surface on the balance plate for a `measure` visual (e.g. a
-   * mass or volume), with an optional unit. Ignored for every other visual.
+   * Structured evidence for the active effect. A colour readout tints a
+   * `color-change`; a measure readout fills the balance plate.
    */
-  readonly readout?: { readonly value: string; readonly unit?: string };
+  readonly readout?: ExperimentReadout;
   /**
    * Draw the side lamp that fires the Tyndall beam. Only meaningful for games
    * that actually use the `beam` visual; games that never scatter light (e.g. an
@@ -53,6 +138,7 @@ export function Beaker({
           className={`beaker__liquid ${cloudy || beam ? "is-cloudy" : ""} ${
             colorChange ? "is-colour" : ""
           } ${precipitate ? "is-milky" : ""}`}
+          style={colorChange ? colourReadoutStyle(readout) : undefined}
         >
           {/* drifting motes — the suspended particles light scatters off */}
           {(cloudy || beam) && (

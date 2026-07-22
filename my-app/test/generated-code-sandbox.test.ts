@@ -41,12 +41,28 @@ function recordingSandbox(inner: SandboxAdapter) {
     name: `recording(${inner.name})`,
     isolated: inner.isolated,
     guarantees: inner.guarantees,
-    run: async (request) => {
-      calls.push(request)
-      return inner.run(request)
+    openBuild: async (input) => {
+      const build = await inner.openBuild(input)
+      return {
+        ...build,
+        run: async (request) => {
+          calls.push(request)
+          return build.run(request)
+        },
+      }
     },
   }
   return { adapter, calls }
+}
+
+/** Runs one request through a fresh local build, then tears it down. */
+async function runLocal(sandbox: SandboxAdapter, request: SandboxRequest) {
+  const build = await sandbox.openBuild({ project: {}, limits: GENERATED_CODE_SANDBOX_LIMITS })
+  try {
+    return await build.run(request)
+  } finally {
+    await build.close()
+  }
 }
 
 function localRequest(script: string, overrides: Partial<SandboxRequest> = {}) {
@@ -260,7 +276,8 @@ describe('generated-code sandbox adapter contract', () => {
   it('reports a killed execution with a useful reason and no internals', async () => {
     const sandbox = createLocalChildProcessSandbox()
 
-    const result = await sandbox.run(
+    const result = await runLocal(
+      sandbox,
       localRequest('never-finish.mjs', {
         label: 'publish gate',
         limits: { ...GENERATED_CODE_SANDBOX_LIMITS, timeoutMs: 300 },
@@ -281,7 +298,8 @@ describe('generated-code sandbox adapter contract', () => {
   it('stops an execution that floods the parent with output', async () => {
     const sandbox = createLocalChildProcessSandbox()
 
-    const result = await sandbox.run(
+    const result = await runLocal(
+      sandbox,
       localRequest('flood-output.mjs', {
         label: 'game bundler',
         limits: { ...GENERATED_CODE_SANDBOX_LIMITS, maxOutputBytes: 64 * 1024 },
@@ -299,7 +317,7 @@ describe('generated-code sandbox adapter contract', () => {
   it('returns a structured success result', async () => {
     const sandbox = createLocalChildProcessSandbox()
 
-    const result: SandboxResult = await sandbox.run(localRequest('report-execution.mjs'))
+    const result: SandboxResult = await runLocal(sandbox, localRequest('report-execution.mjs'))
 
     expect(result.ok).toBe(true)
     if (!result.ok) return
@@ -314,7 +332,8 @@ describe('generated-code sandbox adapter contract', () => {
     process.env.LESSONPLAY_TEST_BLOB_TOKEN = 'super-secret-token'
 
     try {
-      const result = await sandbox.run(
+      const result = await runLocal(
+        sandbox,
         localRequest('report-execution.mjs', { payload: { tempDir: '/tmp/x', kind: 'experiment-lab' } }),
       )
 

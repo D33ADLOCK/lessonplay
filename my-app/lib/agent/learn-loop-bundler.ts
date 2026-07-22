@@ -1,8 +1,7 @@
 import 'server-only'
 
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
-import { statSync } from 'node:fs'
+import { readdir } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -16,8 +15,12 @@ import {
   resolveGeneratedCodeSandbox,
   sandboxFailureSummary,
   sandboxLimitsForBuild,
+  GENERATED_CODE_SANDBOX_LIMITS,
   type SandboxAdapter,
+  type SandboxBuild,
   type SandboxLimits,
+  type SandboxProjectFiles,
+  type SandboxRequest,
   type SandboxResult,
 } from './generated-code-sandbox'
 import {
@@ -49,6 +52,9 @@ type ViteBuildError = Error & {
   plugin?: string
   id?: string
 }
+
+/** Runs one worker inside the open build. */
+type RunWorker = (request: SandboxRequest) => Promise<SandboxResult>
 
 /**
  * What the *untrusted* extraction pass reports back. Every field is a claim
@@ -132,39 +138,6 @@ export class LearnLoopSolvabilityError extends Error {
   }
 }
 
-function findWorkspaceRoot() {
-  const candidates = [process.cwd(), path.resolve(process.cwd(), '..')]
-
-  for (const candidate of candidates) {
-    const coreRoot = path.join(candidate, 'packages', 'learn-loop-core')
-
-    try {
-      statSync(path.join(coreRoot, 'package.json'))
-      return candidate
-    } catch {
-      // Try the next likely root.
-    }
-  }
-
-  throw new Error('Could not find packages/learn-loop-core from the app working directory')
-}
-
-function findAppRoot() {
-  const candidates = [process.cwd(), path.join(findWorkspaceRoot(), 'my-app')]
-
-  for (const candidate of candidates) {
-    try {
-      statSync(path.join(candidate, 'package.json'))
-      statSync(path.join(candidate, 'lib', 'agent', 'learn-loop-bundler-worker.mjs'))
-      return candidate
-    } catch {
-      // Try the next likely app root.
-    }
-  }
-
-  throw new Error('Could not find my-app root from the current working directory')
-}
-
 function defaultIndexHtml(title: string) {
   return `<!doctype html>
 <html lang="en">
@@ -189,32 +162,18 @@ function escapeHtml(value: string) {
     .replace(/"/g, '&quot;')
 }
 
-async function writeDraftToTempProject({
-  tempDir,
-  title,
-  fileMap,
-}: {
-  tempDir: string
-  title: string
-  fileMap: Record<string, string>
-}) {
-  await writeFile(
-    path.join(tempDir, 'package.json'),
-    JSON.stringify({ type: 'module', private: true }, null, 2),
-  )
-
-  const files = {
-    ...fileMap,
+/**
+ * The complete project tree written into the build's one writable directory:
+ * the draft's own files, a minimal `package.json`, and an `index.html` entry if
+ * the draft did not supply one. This is provider-neutral project shaping; the
+ * adapter only materialises the bytes.
+ */
+function buildProjectFileMap(title: string, fileMap: Record<string, string>): SandboxProjectFiles {
+  return {
+    'package.json': JSON.stringify({ type: 'module', private: true }, null, 2),
     'index.html': fileMap['index.html'] ?? defaultIndexHtml(title),
+    ...fileMap,
   }
-
-  await Promise.all(
-    Object.entries(files).map(async ([filePath, content]) => {
-      const absolutePath = path.join(tempDir, filePath)
-      await mkdir(path.dirname(absolutePath), { recursive: true })
-      await writeFile(absolutePath, content)
-    }),
-  )
 }
 
 /**
@@ -226,7 +185,7 @@ async function writeDraftToTempProject({
  * those lands on a refusal.
  */
 async function runSealedWorker({
-  sandbox,
+  run,
   label,
   entry,
   payload,
@@ -234,7 +193,7 @@ async function runSealedWorker({
   limits,
   privateRequest,
 }: {
-  sandbox: SandboxAdapter
+  run: RunWorker
   label: string
   entry: string
   payload: unknown
@@ -248,12 +207,12 @@ async function runSealedWorker({
 > {
   const key = createGateChannelKey()
 
-  const execution: SandboxResult = await sandbox.run({
+  const execution: SandboxResult = await run({
     label,
     entry,
     payload,
-    // Only ever reaches the worker's stdin, which its harness drains and closes
-    // before resolving a single generated module.
+    // Only ever reaches the worker's private channel, which its harness drains
+    // and unlinks before resolving a single generated module.
     stdin: JSON.stringify({ key, ...privateRequest }),
     cwd,
     limits,
@@ -275,28 +234,28 @@ async function runSealedWorker({
 }
 
 async function runViteBundleWorker({
-  appRoot,
-  workspaceRoot,
-  tempDir,
+  build,
+  limits,
   distDir,
   outputPath,
-  sandbox,
-  limits,
 }: {
-  appRoot: string
-  workspaceRoot: string
-  tempDir: string
+  build: SandboxBuild
+  limits: SandboxLimits
   distDir: string
   outputPath: string
-  sandbox: SandboxAdapter
-  limits: SandboxLimits
 }) {
   const result = await runSealedWorker({
-    sandbox,
+    run: build.run,
     label: 'game bundler',
-    entry: path.join(appRoot, 'lib', 'agent', 'learn-loop-bundler-worker.mjs'),
-    payload: { appRoot, workspaceRoot, tempDir, distDir, outputPath },
-    cwd: appRoot,
+    entry: path.join(build.appRoot, 'lib', 'agent', 'learn-loop-bundler-worker.mjs'),
+    payload: {
+      appRoot: build.appRoot,
+      workspaceRoot: build.workspaceRoot,
+      tempDir: build.projectDir,
+      distDir,
+      outputPath,
+    },
+    cwd: build.appRoot,
     limits,
   })
 
@@ -325,26 +284,25 @@ async function runViteBundleWorker({
  * the draft's own process claimed about itself.
  */
 async function extractDraftObservation({
-  appRoot,
-  workspaceRoot,
-  tempDir,
+  build,
   kind,
-  sandbox,
   limits,
 }: {
-  appRoot: string
-  workspaceRoot: string
-  tempDir: string
+  build: SandboxBuild
   kind: ProjectKind
-  sandbox: SandboxAdapter
   limits: SandboxLimits
 }): Promise<DraftObservation> {
   const result = await runSealedWorker({
-    sandbox,
+    run: build.run,
     label: 'publish gate',
-    entry: path.join(appRoot, 'lib', 'agent', 'learn-loop-extract-worker.mjs'),
-    payload: { appRoot, workspaceRoot, tempDir, kind },
-    cwd: appRoot,
+    entry: path.join(build.appRoot, 'lib', 'agent', 'learn-loop-extract-worker.mjs'),
+    payload: {
+      appRoot: build.appRoot,
+      workspaceRoot: build.workspaceRoot,
+      tempDir: build.projectDir,
+      kind,
+    },
+    cwd: build.appRoot,
     limits,
   })
 
@@ -370,30 +328,32 @@ async function extractDraftObservation({
  * the winnability solver). Its verdict is the only "ok" anyone trusts.
  */
 async function judgeExtractedGames({
-  appRoot,
-  workspaceRoot,
+  build,
   kind,
   games,
-  sandbox,
   limits,
 }: {
-  appRoot: string
-  workspaceRoot: string
+  build: SandboxBuild
   kind: ProjectKind
   games: unknown[]
-  sandbox: SandboxAdapter
   limits: SandboxLimits
 }): Promise<PublishVerdict> {
   const result = await runSealedWorker({
-    sandbox,
+    run: build.run,
     label: 'publish gate judge',
-    entry: path.join(appRoot, 'lib', 'agent', 'learn-loop-judge-worker.mjs'),
+    entry: path.join(build.appRoot, 'lib', 'agent', 'learn-loop-judge-worker.mjs'),
     payload: { label: 'judge' },
-    cwd: appRoot,
+    cwd: build.appRoot,
     limits,
-    // The games travel on stdin rather than argv: they are arbitrarily large,
-    // and argv has a hard platform limit that a big game would silently hit.
-    privateRequest: { appRoot, workspaceRoot, kind, games },
+    // The games travel on the private channel rather than argv: they are
+    // arbitrarily large, and argv has a hard platform limit that a big game
+    // would silently hit.
+    privateRequest: {
+      appRoot: build.appRoot,
+      workspaceRoot: build.workspaceRoot,
+      kind,
+      games,
+    },
   })
 
   if (!result.ok) {
@@ -424,29 +384,16 @@ async function judgeExtractedGames({
  * half-serialisable game, a missing verdict — resolves to a refusal.
  */
 async function runLearnLoopPublishGate({
-  appRoot,
-  workspaceRoot,
-  tempDir,
+  build,
   kind,
-  sandbox,
   limits,
 }: {
-  appRoot: string
-  workspaceRoot: string
-  tempDir: string
+  build: SandboxBuild
   kind: ProjectKind
-  sandbox: SandboxAdapter
   limits: SandboxLimits
 }) {
   const contract = resolveProjectContract(kind)
-  const observation = await extractDraftObservation({
-    appRoot,
-    workspaceRoot,
-    tempDir,
-    kind,
-    sandbox,
-    limits,
-  })
+  const observation = await extractDraftObservation({ build, kind, limits })
 
   if (observation.fatal) {
     throw new LearnLoopSolvabilityError([observation.fatal], 'entry-load-failed')
@@ -511,14 +458,7 @@ async function runLearnLoopPublishGate({
   )
 
   // 5. Every game must pass this kind's validator — decided elsewhere.
-  const verdict = await judgeExtractedGames({
-    appRoot,
-    workspaceRoot,
-    kind,
-    games,
-    sandbox,
-    limits,
-  })
+  const verdict = await judgeExtractedGames({ build, kind, games, limits })
 
   if (verdict.ok === true) {
     return
@@ -571,7 +511,7 @@ export async function bundleLearnLoopDraft({
   assertExecutorAllowed(getReleaseConfiguration(), sandbox)
 
   // Resolving the contract up front means an unbuildable kind fails before any
-  // temp project is written, not deep inside the worker.
+  // build is opened, not deep inside the worker.
   resolveProjectContract(kind)
 
   const fileMap = revision.files
@@ -580,44 +520,34 @@ export async function bundleLearnLoopDraft({
     throw new Error('Cannot bundle Learn Loop draft with no files')
   }
 
-  const workspaceRoot = findWorkspaceRoot()
-  const appRoot = findAppRoot()
-  const tempDir = await realpath(await mkdtemp(path.join(tempParentDir, 'learn-loop-build-')))
-  const distDir = path.join(tempDir, 'dist')
-  const outputPath = path.join(tempDir, 'bundle.html')
+  const project = buildProjectFileMap(title, fileMap)
 
-  // The temp build directory is the only writable path any execution gets, and
-  // it is removed in the `finally` below whatever happens.
-  const limits = sandboxLimitsForBuild(tempDir)
+  const build = await sandbox.openBuild({
+    project,
+    limits: GENERATED_CODE_SANDBOX_LIMITS,
+    tempParentDir,
+  })
+
+  // The project directory is the only writable path any execution gets, and the
+  // build is torn down in the `finally` below whatever happens.
+  const limits = sandboxLimitsForBuild(build.projectDir)
+  const distDir = path.join(build.projectDir, 'dist')
+  const outputPath = path.join(build.projectDir, 'bundle.html')
 
   try {
-    await writeDraftToTempProject({ tempDir, title, fileMap })
+    await runLearnLoopPublishGate({ build, kind, limits })
 
-    await runLearnLoopPublishGate({
-      appRoot,
-      workspaceRoot,
-      tempDir,
-      kind,
-      sandbox,
-      limits,
-    })
+    const artifactSha256 = await runViteBundleWorker({ build, limits, distDir, outputPath })
 
-    const artifactSha256 = await runViteBundleWorker({
-      appRoot,
-      workspaceRoot,
-      tempDir,
-      distDir,
-      outputPath,
-      sandbox,
-      limits,
-    })
-
-    // `bundle.html` lives in the one directory generated code could write to,
-    // and the local backend cannot guarantee that a detached descendant died
-    // with its parent. So the bytes that get published are the bytes whose
-    // digest the bundler sealed: anything that rewrote the file after the build
+    // `bundle.html` lives in the one directory generated code could write to.
+    // The build reads back the bytes it actually produced, and they are the
+    // bytes that get published: anything that rewrote the file after the build
     // finished changes the hash and is refused, never shipped.
-    const artifact = await readFile(outputPath)
+    const artifact = await build.readArtifact('bundle.html')
+
+    if (!artifact) {
+      throw new Error('The built game was not produced and was not published.')
+    }
 
     if (createHash('sha256').update(artifact).digest('hex') !== artifactSha256) {
       throw new Error(
@@ -627,7 +557,7 @@ export async function bundleLearnLoopDraft({
 
     return artifact.toString('utf8')
   } finally {
-    await rm(tempDir, { recursive: true, force: true })
+    await build.close()
   }
 }
 

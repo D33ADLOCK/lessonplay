@@ -4,6 +4,9 @@
   "license": "Apache-2.0",
   "private": true,
   "packageManager": "pnpm@10.20.0",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "dev": "next dev --turbopack",
     "build": "next build --turbopack",
@@ -13,6 +16,7 @@
     "db:studio": "drizzle-kit studio",
     "db:push": "drizzle-kit push",
     "db:reset": "pnpm exec tsx scripts/reset-data.ts",
+    "smoke:daytona": "tsx scripts/smoke-daytona.ts",
     "test": "vitest run"
   },
   "dependencies": {
@@ -23,6 +27,11 @@
     "@aws-sdk/s3-request-presigner": "^3.1075.0",
     "@clerk/nextjs": "^6.35.0",
     "@learn-loop/core": "file:../packages/learn-loop-core",
+    "@mastra/core": "1.57.0",
+    "@mastra/daytona": "0.6.0",
+    "@mastra/memory": "1.26.0",
+    "@mastra/pg": "1.19.0",
+    "@mastra/s3": "0.6.0",
     "@radix-ui/react-avatar": "^1.1.10",
     "@radix-ui/react-collapsible": "^1.1.12",
     "@radix-ui/react-dialog": "^1.1.15",

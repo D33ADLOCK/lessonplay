@@ -2,8 +2,8 @@ import type { NextConfig } from 'next'
 
 const nextConfig: NextConfig = {
   reactStrictMode: true, // Enable strict mode for better development experience
-  serverExternalPackages: ['vite', '@vitejs/plugin-react', 'esbuild', 'rollup', '@vercel/sandbox'],
-  // The Vercel Sandbox adapter uploads this fixed source runtime into each
+  serverExternalPackages: ['vite', '@vitejs/plugin-react', 'esbuild', 'rollup'],
+  // The Daytona adapter uploads this fixed source runtime into each
   // microVM. These files are read dynamically, so include them explicitly in
   // the server trace instead of asking Turbopack to infer a broad filesystem.
   outputFileTracingIncludes: {

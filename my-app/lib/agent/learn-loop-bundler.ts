@@ -12,10 +12,10 @@ import {
 } from '../config/release-configuration'
 import { createGateChannelKey, openGateEnvelope } from './gate-channel.mjs'
 import {
-  resolveGeneratedCodeSandbox,
   sandboxFailureSummary,
   sandboxLimitsForBuild,
   GENERATED_CODE_SANDBOX_LIMITS,
+  createLocalChildProcessSandbox,
   type SandboxAdapter,
   type SandboxBuild,
   type SandboxLimits,
@@ -501,7 +501,7 @@ export async function bundleLearnLoopDraft({
   revision,
   title,
   tempParentDir = os.tmpdir(),
-  sandbox = resolveGeneratedCodeSandbox(),
+  sandbox = createLocalChildProcessSandbox(),
 }: BundleLearnLoopDraftInput) {
   const kind = revision.projectKind
 

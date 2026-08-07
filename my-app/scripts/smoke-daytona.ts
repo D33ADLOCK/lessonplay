@@ -1,51 +1,72 @@
+import { randomUUID } from 'node:crypto'
+
 import { config as loadEnv } from 'dotenv'
 
-import { DaytonaSandbox } from '@mastra/daytona'
+import { createChatWorkspace } from '../lib/mastra/chat-workspace'
 
 loadEnv({ path: process.env.LESSONPLAY_ENV_FILE ?? '.env', quiet: true })
 
-if (!process.env.DAYTONA_API_KEY?.trim()) {
-  throw new Error('DAYTONA_API_KEY is required for the Daytona smoke test.')
-}
-
 async function main() {
-  const sandbox = new DaytonaSandbox({
-    apiKey: process.env.DAYTONA_API_KEY,
-    apiUrl: process.env.DAYTONA_API_URL,
-    target: process.env.DAYTONA_TARGET,
-    language: 'typescript',
-    timeout: 60_000,
-    ephemeral: true,
-    autoStopInterval: 5,
-    autoDeleteInterval: 0,
-    networkBlockAll: true,
-    env: {},
-    labels: { app: 'lessonplay', purpose: 'smoke-test' },
+  const id = randomUUID()
+  const session = createChatWorkspace({
+    clerkUserId: `smoke-user-${id}`,
+    chatId: `smoke-chat-${id}`,
   })
 
   try {
-    await sandbox.start()
-    const result = await sandbox.executeCommand('node', [
-      '-e',
-      "process.stdout.write('lessonplay-daytona-ok')",
-    ])
+    await session.filesystem.writeFile('from-host.txt', 'host-to-daytona')
+    await session.workspace.init()
 
-    if (!result.success || result.stdout.trim() !== 'lessonplay-daytona-ok') {
-      throw new Error(
-        `Daytona command failed with exit code ${result.exitCode}; stderr was ${result.stderr.length} bytes.`,
-      )
+    const hostFile = await session.sandbox.executeCommand(
+      'cat',
+      [`${session.mountPath}/from-host.txt`],
+      { cwd: '/home/daytona' },
+    )
+    if (!hostFile.success || hostFile.stdout.trim() !== 'host-to-daytona') {
+      throw new Error(`Daytona could not read the R2 mount: ${hostFile.stderr}`)
     }
 
-    console.log(
-      JSON.stringify({
-        ok: true,
-        provider: sandbox.provider,
-        networkBlocked: true,
-        ephemeral: true,
-      }),
+    const write = await session.sandbox.executeCommand(
+      'sh',
+      ['-c', `printf daytona-to-host > '${session.mountPath}/from-daytona.txt'`],
+      { cwd: '/home/daytona' },
     )
+    if (!write.success) throw new Error(`Daytona could not write to R2: ${write.stderr}`)
+
+    const sandboxFile = await session.filesystem.readFile('from-daytona.txt')
+    if (String(sandboxFile).trim() !== 'daytona-to-host') {
+      throw new Error('R2 did not receive the file written through S3 FUSE.')
+    }
+
+    const isolation = await session.sandbox.executeCommand(
+      'sh',
+      [
+        '-c',
+        `printf 'uid='; id -u; printf 'credential='; test -e '${session.credentialPath}' && echo present || echo absent; printf 'root='; test -r '${session.hiddenMountPath}/${session.prefix}/from-host.txt' && echo readable || echo hidden`,
+      ],
+      { cwd: '/home/daytona' },
+    )
+    if (
+      !isolation.success ||
+      !isolation.stdout.includes('credential=absent') ||
+      !isolation.stdout.includes('root=hidden')
+    ) {
+      throw new Error(`R2 isolation check failed: ${isolation.stdout.trim()}`)
+    }
+
+    console.log(JSON.stringify({
+      ok: true,
+      provider: session.sandbox.provider,
+      s3Fuse: true,
+      prefixIsolated: true,
+      credentialsRemovedBeforeExecution: true,
+      ephemeral: true,
+    }))
   } finally {
-    await sandbox.destroy()
+    await session.workspace.destroy().catch(() => {})
+    await session.filesystem.deleteFile('from-host.txt').catch(() => {})
+    await session.filesystem.deleteFile('from-daytona.txt').catch(() => {})
+    await session.filesystem.deleteFile('.lessonplay-workspace').catch(() => {})
   }
 }
 

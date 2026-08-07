@@ -16,6 +16,7 @@ function productionEnv(overrides: Record<string, string | undefined> = {}) {
     VERCEL_ENV: 'production',
     POSTGRES_URL: 'postgres://prod',
     XAI_API_KEY: 'xai-prod',
+    DAYTONA_API_KEY: 'daytona-prod',
     UPSTASH_REDIS_REST_URL: 'https://redis.example',
     UPSTASH_REDIS_REST_TOKEN: 'redis-prod',
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_live',
@@ -30,7 +31,7 @@ function productionEnv(overrides: Record<string, string | undefined> = {}) {
   }
 }
 
-const isolatedExecutor = { name: 'vercel-sandbox', isolated: true }
+const isolatedExecutor = { name: 'mastra-daytona', isolated: true }
 const localExecutor = { name: 'local-child-process', isolated: false }
 
 describe('runtime mode resolution', () => {
@@ -147,9 +148,15 @@ function hostedSecrets() {
   return {
     POSTGRES_URL: 'postgres://dev',
     XAI_API_KEY: 'xai-dev',
+    DAYTONA_API_KEY: 'daytona-dev',
     UPSTASH_REDIS_REST_URL: 'https://redis.example',
     UPSTASH_REDIS_REST_TOKEN: 'redis-dev',
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test',
     CLERK_SECRET_KEY: 'sk_test',
+    R2_S3_ENDPOINT: 'https://r2-dev',
+    R2_ACCESS_KEY_ID: 'r2-dev-key',
+    R2_SECRET_ACCESS_KEY: 'r2-dev-secret',
+    R2_BUCKET_NAME: 'games-dev',
+    R2_PUBLIC_BASE_URL: 'https://games-dev.example',
   }
 }

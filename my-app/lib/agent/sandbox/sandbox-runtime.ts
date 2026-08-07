@@ -2,14 +2,14 @@ import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
 
 /**
- * Files and dependencies copied into each fresh Vercel Sandbox before any
+ * Files and dependencies copied into each fresh Daytona sandbox before any
  * generated module runs. Keeping this manifest here makes the remote runtime
  * explicit and reviewable; it never depends on the monorepo layout inside the
  * microVM.
  */
-export const SANDBOX_ROOT = '/vercel/sandbox/lessonplay'
+export const SANDBOX_ROOT = '/tmp/lessonplay'
 export const SANDBOX_RUNTIME_ROOT = `${SANDBOX_ROOT}/runtime`
-export const SANDBOX_BUILD_DIR = `${SANDBOX_ROOT}/build`
+export const SANDBOX_BUILD_DIR = '/workspace/project'
 export const SANDBOX_GATE_DIR = `${SANDBOX_ROOT}/gate`
 
 export const SANDBOX_RUNTIME_WORKER_FILES = [
@@ -33,7 +33,7 @@ export const SANDBOX_RUNTIME_DEPENDENCIES = {
 } as const
 
 /** Bump when a worker or engine change alters the remote build runtime. */
-export const SANDBOX_RUNTIME_VERSION = 'r1'
+export const SANDBOX_RUNTIME_VERSION = 'r2'
 
 export function sandboxRuntimePackageJson() {
   return {

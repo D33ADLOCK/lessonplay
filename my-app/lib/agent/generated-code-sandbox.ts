@@ -7,8 +7,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
-import { getReleaseConfiguration } from '../config/release-configuration'
-import { createVercelSandbox } from './sandbox/vercel-sandbox'
 
 const execFileAsync = promisify(execFile)
 
@@ -512,31 +510,4 @@ export function createFakeSandbox(
       }
     },
   }
-}
-
-/**
- * Chooses the backend for the resolved release mode. Hosted modes must isolate,
- * so preview and production select the Vercel Sandbox and never the local child
- * process; only local development gets the local backend. The fail-closed
- * executor guard (`assertExecutorAllowed`) is the backstop that refuses a
- * non-isolated backend if selection is ever wrong.
- */
-export function selectDefaultSandbox(mode: 'local' | 'preview' | 'production'): SandboxAdapter {
-  return mode === 'local' ? createLocalChildProcessSandbox() : createVercelSandbox()
-}
-
-let defaultSandbox: SandboxAdapter | undefined
-
-/**
- * The adapter used when a caller does not inject one. Resolved once from the
- * release configuration and memoized.
- */
-export function resolveGeneratedCodeSandbox(): SandboxAdapter {
-  defaultSandbox ??= selectDefaultSandbox(getReleaseConfiguration().mode)
-  return defaultSandbox
-}
-
-/** Installs a different backend (a real isolation provider, or a fake). */
-export function setGeneratedCodeSandbox(adapter: SandboxAdapter | undefined) {
-  defaultSandbox = adapter
 }

@@ -37,6 +37,13 @@ vi.mock('@/lib/storage-reconciler-runtime', () => ({
     scheduleChatStorageCleanup(...args),
 }))
 
+vi.mock('@/lib/mastra/memory', () => ({
+  getLessonPlayMemory: () => ({
+    memory: { deleteThread: vi.fn().mockResolvedValue(undefined) },
+  }),
+  listLessonPlayMessages: vi.fn(),
+}))
+
 import { DELETE } from '@/app/api/chats/[chatId]/route'
 
 describe('DELETE /api/chats/[chatId]', () => {

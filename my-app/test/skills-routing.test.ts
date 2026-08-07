@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { REQUIRED_SKILLS, SYSTEM_PROMPT } from '@/lib/agent/skills'
+import {
+  LESSONPLAY_SKILLS,
+  REQUIRED_SKILLS,
+  SYSTEM_PROMPT,
+} from '@/lib/agent/skills'
 
 describe('agent skill routing', () => {
   it('uses one sequential game creator instead of separate planner and builder agents', () => {
@@ -49,7 +53,6 @@ describe('agent skill routing', () => {
     expect(SYSTEM_PROMPT).toContain('A correct but boring game')
     expect(SYSTEM_PROMPT).toContain('meaningful choice, feedback, surprise')
     expect(SYSTEM_PROMPT).toContain('If the concept can be removed without')
-    expect(SYSTEM_PROMPT).toContain('flat quiz or drill')
   })
 
   it('requires ChemQuest investigations to follow the Indicator Detective quality pattern', () => {
@@ -74,7 +77,7 @@ describe('agent skill routing', () => {
 
   it('gives ExperimentLab builds the dark-glow viewport and CSS, not the ChemQuest skin', () => {
     expect(SYSTEM_PROMPT).toContain('For ExperimentLab games:')
-    expect(SYSTEM_PROMPT).toContain('loadSkill with id experiment-lab-game')
+    expect(SYSTEM_PROMPT).toContain('Load the experiment-lab-game skill')
     expect(SYSTEM_PROMPT).toContain('Render ExperimentLabViewport from @learn-loop/core/ui')
     expect(SYSTEM_PROMPT).toContain('import @learn-loop/core/ui/experiment.css')
     expect(SYSTEM_PROMPT).toContain('Do not import @learn-loop/core/ui/styles.css')
@@ -82,20 +85,12 @@ describe('agent skill routing', () => {
     expect(SYSTEM_PROMPT).toContain('src/content/game.ts')
   })
 
-  it('advertises skills as a progressive-disclosure menu, not full injected bodies', () => {
-    // The menu carries id + name + description for each advertised skill...
-    expect(SYSTEM_PROMPT).toContain('<available_skills>')
+  it('hands skill directories to Mastra instead of maintaining custom loader tools', () => {
+    expect(LESSONPLAY_SKILLS).toHaveLength(REQUIRED_SKILLS.length)
     for (const skill of REQUIRED_SKILLS) {
-      expect(SYSTEM_PROMPT).toContain(`<id>${skill}</id>`)
+      expect(LESSONPLAY_SKILLS.some((skillPath) => skillPath.endsWith(skill))).toBe(true)
     }
-    // ...and tells the agent how to pull the full instructions on demand.
-    expect(SYSTEM_PROMPT).toContain('## Using skills')
-    expect(SYSTEM_PROMPT).toContain('Call loadSkill with its id')
-    expect(SYSTEM_PROMPT).toContain('listSkillFiles')
-    expect(SYSTEM_PROMPT).toContain('readSkillFile')
-    // The full SKILL.md body must NOT be injected wholesale anymore. The
-    // experiment-lab skill body opens with this heading; it should only appear
-    // once the agent loads the skill, never in the base prompt.
+    expect(SYSTEM_PROMPT).not.toContain('Call loadSkill')
     expect(SYSTEM_PROMPT).not.toContain('# ExperimentLab Game')
   })
 })

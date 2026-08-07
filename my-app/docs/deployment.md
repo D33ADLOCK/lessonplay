@@ -9,8 +9,8 @@ here), domains, the generation kill switch, and the migration procedure.
 
 | Branch | Role | Deploys to | Execution model |
 | :-- | :-- | :-- | :-- |
-| `main` | **Production** | `lessonplay.space` | Grok model; isolated sandbox required |
-| `local` | Permanent local/dev product | not deployed | PKCE auth + local child-process execution |
+| `main` | **Production** | `lessonplay.space` | Mastra + Grok + Daytona |
+| `local` | Permanent local/dev product | not deployed | Mastra; local build adapter allowed in tests/dev |
 | `codex/vercel-production` | Preserved production baseline history | not deployed | — |
 
 - Production is deployed **only** from `main`.
@@ -35,9 +35,8 @@ The mode is resolved once, at the first request boundary that needs it:
 | `preview` | hosted set | **yes** | on unless killed |
 | `production` | full set | **yes — child process refused** | on unless killed |
 
-Preview deployments are hosted Vercel processes and therefore use the isolated
-executor as well. Only the permanent `local` branch may use the non-isolated
-child-process backend.
+Preview and production generation use the Mastra Daytona adapter. The local
+child-process adapter exists only for local gate and bundler tests.
 
 ## Required Vercel environment values
 
@@ -54,7 +53,15 @@ Names only; the values are secrets and live in the dashboard.
 
 **Model (Grok via xAI)**
 - `XAI_API_KEY`
-- `XAI_MODEL` (optional; defaults to `grok-4.5`)
+- `XAI_MODEL` (optional; defaults to `grok-4-1-fast-reasoning`)
+
+**Mastra Daytona workspace**
+- `DAYTONA_API_KEY`
+- `DAYTONA_API_URL` (optional)
+- `DAYTONA_TARGET` (optional)
+- `DAYTONA_SNAPSHOT` (optional, recommended to avoid per-sandbox runtime install)
+- `DAYTONA_NETWORK_ALLOW_LIST` (optional comma-separated CIDRs; R2 must remain reachable)
+- `MASTRA_DB_SCHEMA` (optional; defaults to `mastra`)
 
 **Daily generation quota (Upstash Redis)**
 - `UPSTASH_REDIS_REST_URL`
@@ -114,9 +121,8 @@ builds. Apply them as an explicit, reviewed release step:
 
 ## Launch note
 
-This issue establishes branch roles, the configuration boundary, the kill
-switch, and the fail-closed checks. Vercel Sandbox, durable Workflow/Queues,
-quotas, and private/public storage separation are handled by later issues in
-PRD #109. Until an isolated executor is installed, production intentionally
-refuses to run generated code (fail closed) rather than falling back to the
-local child process.
+Generation runs through a Mastra Agent. Mastra owns conversation memory in
+Postgres and mounts the chat-scoped R2 prefix at `/workspace` in an ephemeral
+Daytona sandbox. R2 credentials are removed from the sandbox filesystem after
+S3-FUSE starts and are never exposed in the generated-code process environment.
+Upstash is used only for the per-user daily generation quota.

@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const auth = vi.fn()
 const createChat = vi.fn()
 const getChatMetadata = vi.fn()
-const addMessage = vi.fn()
-const streamText = vi.fn()
+const agentStream = vi.fn()
+const destroyWorkspace = vi.fn()
 const validateChatRequest = vi.fn()
 const addAttachmentPartsToMessages = vi.fn()
 const consumeDailyGenerationStart = vi.fn()
@@ -26,16 +26,22 @@ vi.mock('next/server', () => ({
   },
 }))
 
-vi.mock('ai', () => ({
-  convertToModelMessages: (messages: unknown) => messages,
-  createIdGenerator: () => () => 'msg-test',
-  stepCountIs: () => 0,
-  streamText: (...args: unknown[]) => streamText(...args),
+vi.mock('@/lib/mastra/lessonplay-agent', () => ({
+  createLessonPlayAgent: async () => ({
+    agent: { stream: (...args: unknown[]) => agentStream(...args) },
+    workspace: { destroy: (...args: unknown[]) => destroyWorkspace(...args) },
+  }),
 }))
-
-vi.mock('@/lib/agent/skills', () => ({ SYSTEM_PROMPT: 'system' }))
-vi.mock('@/lib/agent/tools', () => ({ createGameTools: () => ({}) }))
-vi.mock('@/lib/agent/model', () => ({ getModel: () => ({}) }))
+vi.mock('@/lib/mastra/chat-stream', () => ({
+  toChatStreamResponse: () => new Response('stream'),
+}))
+vi.mock('@/lib/mastra/memory', () => ({
+  lessonPlayMemoryScope: ({ clerkUserId, chatId }: { clerkUserId: string; chatId: string }) => ({
+    resource: clerkUserId,
+    thread: chatId,
+  }),
+  listLessonPlayMessages: vi.fn().mockResolvedValue([]),
+}))
 vi.mock('@/lib/agent/validate-chat-request', () => ({
   validateChatRequest: (...args: unknown[]) => validateChatRequest(...args),
 }))
@@ -47,7 +53,6 @@ vi.mock('@/lib/agent/resolve-message-attachments', () => ({
   AttachmentResolutionError: class AttachmentResolutionError extends Error {},
 }))
 vi.mock('@/lib/db/queries', () => ({
-  addMessage: (...args: unknown[]) => addMessage(...args),
   createChat: (...args: unknown[]) => createChat(...args),
   getChatMetadata: (...args: unknown[]) => getChatMetadata(...args),
 }))
@@ -67,14 +72,12 @@ describe('POST /api/chat kill switch', () => {
     delete process.env.RELEASE_MODE
     auth.mockResolvedValue({ userId: 'user-1' })
     getChatMetadata.mockResolvedValue({ id: 'chat-1' })
-    validateChatRequest.mockResolvedValue({
+    validateChatRequest.mockReturnValue({
       ok: true,
-      messages: [{ id: 'm1', role: 'user', parts: [] }],
+      message: { id: 'm1', role: 'user', parts: [{ type: 'text', text: 'x' }] },
     })
     addAttachmentPartsToMessages.mockImplementation(async ({ messages }) => messages)
-    streamText.mockReturnValue({
-      toUIMessageStreamResponse: () => new Response('stream'),
-    })
+    agentStream.mockResolvedValue({})
     consumeDailyGenerationStart.mockResolvedValue({
       allowed: true,
       remaining: 2,
@@ -95,7 +98,7 @@ describe('POST /api/chat kill switch', () => {
 
     expect(response.status).toBe(503)
     expect(createChat).not.toHaveBeenCalled()
-    expect(streamText).not.toHaveBeenCalled()
+    expect(agentStream).not.toHaveBeenCalled()
   })
 
   it('still refuses an authenticated request before charging when generation is off', async () => {
@@ -105,13 +108,13 @@ describe('POST /api/chat kill switch', () => {
     const response = await POST(fakeRequest({ messages: [{ id: 'm1', role: 'user' }] }))
 
     expect(response.status).toBe(503)
-    expect(streamText).not.toHaveBeenCalled()
+    expect(agentStream).not.toHaveBeenCalled()
   })
 
   it('admits the request and reaches the model step when generation is enabled', async () => {
-    const response = await POST(fakeRequest({ messages: [{ id: 'm1', role: 'user' }] }))
+    const response = await POST(fakeRequest({ message: { id: 'm1' } }))
 
     expect(response.status).toBe(200)
-    expect(streamText).toHaveBeenCalledTimes(1)
+    expect(agentStream).toHaveBeenCalledTimes(1)
   })
 })

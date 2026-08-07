@@ -1,11 +1,3 @@
-import {
-  getToolName,
-  isReasoningUIPart,
-  isTextUIPart,
-  isToolUIPart,
-  type ToolUIPart,
-  type UIMessage,
-} from 'ai'
 import { FileIcon } from 'lucide-react'
 
 import { GeneratedFiles } from '@/components/chat/generated-files'
@@ -20,10 +12,15 @@ import {
   readGeneratedSourceFiles,
   WRITE_LEARN_LOOP_FILES_TOOL,
 } from '@/lib/agent/generated-file-view-model'
+import { toPublishViewModel } from '@/lib/agent/publish-view-model'
 import {
-  PUBLISH_GAME_TOOL,
-  toPublishViewModel,
-} from '@/lib/agent/publish-view-model'
+  getToolName,
+  isReasoningPart,
+  isTextPart,
+  isToolPart,
+  type ChatMessage,
+  type ToolPart,
+} from '@/lib/mastra/chat-message'
 
 type MessageAttachmentMetadata = {
   id: string
@@ -37,13 +34,13 @@ type MessageAttachmentMetadata = {
  * Reference-reading tools intentionally fall through so internal preparation
  * does not crowd the conversation.
  */
-export function MessageParts({ message }: { message: UIMessage }) {
+export function MessageParts({ message }: { message: ChatMessage }) {
   return (
     <>
       {message.parts.map((part, index) => {
         const key = `${message.id}-${index}`
 
-        if (isReasoningUIPart(part)) {
+        if (isReasoningPart(part)) {
           return (
             <Reasoning
               key={key}
@@ -56,11 +53,11 @@ export function MessageParts({ message }: { message: UIMessage }) {
           )
         }
 
-        if (isTextUIPart(part)) {
+        if (isTextPart(part)) {
           return <Response key={key}>{part.text}</Response>
         }
 
-        if (isToolUIPart(part)) {
+        if (isToolPart(part)) {
           const toolName = getToolName(part)
 
           if (toolName === WRITE_LEARN_LOOP_FILES_TOOL) {
@@ -78,12 +75,6 @@ export function MessageParts({ message }: { message: UIMessage }) {
           if (publish) {
             return (
               <div key={key}>
-                {toolName === PUBLISH_GAME_TOOL ? (
-                  <GeneratedFiles
-                    files={readPublishedHtml(part.input)}
-                    status={getPublishedHtmlStatus(part)}
-                  />
-                ) : null}
                 <PublishStatus publish={publish} />
               </div>
             )
@@ -100,7 +91,7 @@ export function MessageParts({ message }: { message: UIMessage }) {
   )
 }
 
-function MessageAttachmentBadges({ message }: { message: UIMessage }) {
+function MessageAttachmentBadges({ message }: { message: ChatMessage }) {
   const attachments = readMessageAttachments(message.metadata)
 
   if (attachments.length === 0) {
@@ -123,7 +114,7 @@ function MessageAttachmentBadges({ message }: { message: UIMessage }) {
   )
 }
 
-function readMessageAttachments(metadata: UIMessage['metadata']) {
+function readMessageAttachments(metadata: ChatMessage['metadata']) {
   if (!metadata || typeof metadata !== 'object') {
     return []
   }
@@ -154,25 +145,10 @@ function formatAttachmentSize(sizeBytes: number) {
 }
 
 function getGeneratedFilesStatus(
-  part: ToolUIPart,
+  part: ToolPart,
 ): 'writing' | 'saving' | 'complete' | 'failed' {
   if (part.state === 'output-error') return 'failed'
   if (part.state === 'output-available') return 'complete'
   if (part.state === 'input-available') return 'saving'
   return 'writing'
-}
-
-function readPublishedHtml(input: unknown) {
-  if (!input || typeof input !== 'object') return []
-
-  const html = 'html' in input ? input.html : undefined
-  if (typeof html !== 'string') return []
-
-  return [{ path: 'index.html', content: html }]
-}
-
-function getPublishedHtmlStatus(
-  part: ToolUIPart,
-): 'writing' | 'complete' {
-  return part.state === 'input-streaming' ? 'writing' : 'complete'
 }

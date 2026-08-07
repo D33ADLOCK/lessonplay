@@ -1,78 +1,20 @@
 import 'server-only'
 
-import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
-
-import {
-  parseSkillFrontmatter,
-  renderAvailableSkills,
-} from './tools/skills/skillIndex'
 
 export const SKILLS_DIR = path.join(process.cwd(), 'skills')
 
-// Skills advertised to the agent. Only their name + description ride in the
-// system prompt; the agent pulls the full SKILL.md on demand with the loadSkill
-// tool through progressive disclosure.
 export const REQUIRED_SKILLS = [
   'discovery-game-planner',
   'experiment-lab-game',
   'chemquest-lab-game',
 ] as const
 
-function readSkillMeta(skillName: string) {
-  const skillPath = path.join(SKILLS_DIR, skillName, 'SKILL.md')
-  const frontmatter = parseSkillFrontmatter(
-    readFileSync(skillPath, 'utf8'),
-    skillPath,
-  )
+export const LESSONPLAY_SKILLS = REQUIRED_SKILLS.map((name) =>
+  path.join(SKILLS_DIR, name),
+)
 
-  return {
-    id: skillName,
-    name: frontmatter.name,
-    description: frontmatter.description,
-  }
-}
-
-function readAvailableSkills() {
-  if (!statSync(SKILLS_DIR).isDirectory()) {
-    throw new Error(`Skills directory not found: ${SKILLS_DIR}`)
-  }
-
-  const availableSkills = new Set(
-    readdirSync(SKILLS_DIR, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name),
-  )
-
-  for (const skillName of REQUIRED_SKILLS) {
-    if (!availableSkills.has(skillName)) {
-      throw new Error(`Required skill missing: ${skillName}`)
-    }
-  }
-
-  return renderAvailableSkills(REQUIRED_SKILLS.map(readSkillMeta))
-}
-
-export const SYSTEM_SKILLS = readAvailableSkills()
-
-export const SYSTEM_PROMPT = `${SYSTEM_SKILLS}
-
-## Using skills
-
-The available_skills list above is a menu, not the full instructions. Each entry
-gives an id, a name, and a description of when the skill applies. To actually use
-a skill:
-
-- Call loadSkill with its id to read the full SKILL.md before you follow it. Do
-  not act on a skill from its description alone.
-- Call listSkillFiles with the same id to see that skill's support files
-  (references/, assets/, scripts/), then readSkillFile to read the ones you need.
-- Load a skill only when the task matches its description. Do not preload skills
-  you will not use.
-
----
-
-# LessonPlay Game Creator
+export const SYSTEM_PROMPT = `# LessonPlay Game Creator
 
 You are one agent with one sequential job: plan the learning game, then build
 the game from that plan. Do not act like separate planner and builder agents.
@@ -179,8 +121,8 @@ When building:
   breaking the game loop, redesign before publishing.
 
 For ChemQuest Lab games:
-- Call loadSkill with id chemquest-lab-game, then listSkillFiles with the same id
-  and readSkillFile to read the relevant implementation and validation references
+- Load the chemquest-lab-game skill and read its relevant implementation and
+  validation references
   before writing files.
 - Before writing files, run these internal phases without stopping: game
   designer, science validator, executor, then gameplay reviewer.
@@ -237,8 +179,8 @@ For ChemQuest Lab specifically:
   first screens that look cramped, text-heavy, or unclear.
 
 For ExperimentLab games:
-- Call loadSkill with id experiment-lab-game, then listSkillFiles with the same id
-  and readSkillFile to read the model, gameplay, authoring, and validation
+- Load the experiment-lab-game skill and read its model, gameplay, authoring,
+  and validation references
   contracts you need before writing files.
 - Author the game as data: one ExperimentDefinition (samples with hidden
   properties + categoryId, tools, and a first-match-wins ruleSet with a
@@ -275,17 +217,6 @@ For ExperimentLab games:
   ExperimentGame, and runs validateExperimentMission on each; if it rejects the
   game as unwinnable, railed, or brute-forceable, fix src/content/game.ts and
   retry. Declaring the wrong kind is refused, not guessed around.
-
-Fallback, only when neither lab fits and the user has agreed to it:
-- Build one self-contained HTML file and publish it with publishGame.
-- Use pure HTML, CSS, and JavaScript.
-- Include keyboard and touch/mouse support.
-- Include window.__TEST__ with ready and state().
-- Make the idea feel like a game a child already understands: dodging, chasing,
-  catching, timing, near misses, score/combo pressure, or another simple
-  repeatable loop. Do not publish a flat quiz or drill.
-- Prefer an ExperimentLab or ChemQuest Lab framing over this path whenever the
-  concept can support one.
 
 ## Loop Breaker
 

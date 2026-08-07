@@ -18,11 +18,10 @@ The product guides creators through a short workflow:
 4. **Preview** the playable game without leaving the conversation.
 5. **Publish** a versioned, shareable game URL.
 
-LessonPlay currently supports three generation paths:
+LessonPlay supports exactly two generation paths:
 
-- **Arcade mini-games** — self-contained HTML5 Canvas games with simple controls.
-- **Chapter games** — template-driven experiences built on the shared Learn Loop engine.
-- **ChemQuest labs** — structured chemistry investigations using a fixed mobile lab interface.
+- **ExperimentLab** — evidence-driven discovery and classification games.
+- **ChemQuest Lab** — guided chemistry investigations on the fixed mobile lab surface.
 
 ## Why this project exists
 
@@ -50,8 +49,9 @@ The agent is constrained to prioritize:
 ## Technology
 
 - Next.js 16, React 19, TypeScript, Tailwind CSS
-- Vercel AI SDK and AI Elements
-- xAI Grok models through the Vercel AI SDK
+- Mastra Agent, native tools, skills, memory, and Workspace
+- xAI Grok models through Mastra
+- Ephemeral Daytona sandboxes with an R2 S3-FUSE workspace
 - Clerk authentication
 - PostgreSQL and Drizzle ORM
 - Cloudflare R2 through the S3 API
@@ -62,12 +62,14 @@ The agent is constrained to prioritize:
 
 Prerequisites:
 
-- Node.js 20+
+- Node.js 22.13+
 - pnpm 10
 - PostgreSQL
 - Clerk application credentials
 - xAI API access
 - Cloudflare R2 or another compatible S3 publishing target
+- Daytona sandbox credentials
+- Upstash Redis credentials for the daily generation quota
 
 ```bash
 git clone https://github.com/D33ADLOCK/lessonplay.git
@@ -112,7 +114,7 @@ games/chemistry-lab-bench/  # Minimal current ChemQuest starter
 ## Current limitations
 
 - The product requires external authentication, database, model, and object-storage services.
-- Image controls are visible in the interface, but multimodal prompt delivery still needs a complete end-to-end product pass.
+- A Daytona snapshot is optional; without one, each ephemeral sandbox prepares the fixed build runtime on first publish.
 - Generated educational content should be reviewed by a teacher before classroom use.
 - No measured learning-outcome claims are made.
 - The current experience is a prototype, not a hardened multi-school platform.

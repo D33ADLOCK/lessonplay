@@ -1,4 +1,4 @@
-import type { UIMessage } from 'ai'
+import type { ChatMessage } from '@/lib/mastra/chat-message'
 
 import {
   Conversation,
@@ -9,7 +9,7 @@ import { Message, MessageContent } from '@/components/ai-elements/message'
 import { MessageParts } from '@/components/chat/message-parts'
 
 interface ChatConversationProps {
-  messages: UIMessage[]
+  messages: ChatMessage[]
   isLoading: boolean
 }
 

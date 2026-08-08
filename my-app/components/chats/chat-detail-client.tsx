@@ -1,8 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo, useRef } from 'react'
-import { useChat } from '@ai-sdk/react'
-import { DefaultChatTransport, type UIMessage } from 'ai'
+import { useState, useEffect, useRef } from 'react'
 
 import { AppHeader } from '@/components/shared/app-header'
 import { ChatConversation } from '@/components/chat/chat-conversation'
@@ -12,6 +10,8 @@ import { ResizableLayout } from '@/components/shared/resizable-layout'
 import { BottomToolbar } from '@/components/shared/bottom-toolbar'
 import { selectDemoUrl } from '@/lib/agent/select-demo-url'
 import { cn } from '@/lib/utils'
+import type { ChatMessage } from '@/lib/mastra/chat-message'
+import { useMastraChat } from '@/lib/mastra/use-chat'
 import {
   type PromptAttachment,
   clearPromptFromStorage,
@@ -20,7 +20,7 @@ import {
 
 interface ChatDetailClientProps {
   chatId: string
-  initialMessages: UIMessage[]
+  initialMessages: ChatMessage[]
   initialDemoUrl: string | null
 }
 
@@ -37,19 +37,7 @@ export function ChatDetailClient({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const attachmentsRef = useRef<PromptAttachment[]>([])
 
-  const transport = useMemo(
-    () => new DefaultChatTransport({ api: '/api/chat', body: { chatId } }),
-    [chatId],
-  )
-
-  const { messages, sendMessage, status } = useChat({
-    id: chatId,
-    messages: initialMessages,
-    transport,
-    // Batch streamed updates so a fast token stream re-renders the message list
-    // ~20x/sec instead of on every chunk.
-    experimental_throttle: 50,
-  })
+  const { messages, sendMessage, status } = useMastraChat({ chatId, initialMessages })
 
   const isLoading = status === 'submitted' || status === 'streaming'
 
@@ -90,7 +78,7 @@ export function ChatDetailClient({
       return []
     })
     setMessage('')
-    sendMessage({
+    void sendMessage({
       text,
       metadata: { attachmentIds, attachments: attachmentMetadata },
     })
@@ -116,7 +104,7 @@ export function ChatDetailClient({
     const initialPrompt = takeInitialPrompt(chatId)
     if (initialPrompt) {
       sentInitialRef.current = true
-      sendMessage({
+      void sendMessage({
         text: initialPrompt.text,
         metadata: {
           attachmentIds: initialPrompt.attachmentIds,

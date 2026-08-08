@@ -24,6 +24,7 @@ import {
   chats,
   draft_revisions,
   game_versions,
+  mastra_memory_cleanup_tasks,
   storage_cleanup_tasks,
 } from "./schema";
 
@@ -77,12 +78,41 @@ export async function deleteChatAndEnqueueStorageCleanup({
           .onConflictDoNothing({ target: storage_cleanup_tasks.object_key });
       }
 
+      await tx
+        .insert(mastra_memory_cleanup_tasks)
+        .values({ chat_id: id })
+        .onConflictDoNothing({ target: mastra_memory_cleanup_tasks.chat_id });
+
       return deleted;
     });
   } catch (error) {
     console.error("Failed to delete chat and enqueue storage cleanup");
     throw error;
   }
+}
+
+export async function listMastraMemoryCleanupTasks(limit = 100) {
+  return requireDb()
+    .select({ chatId: mastra_memory_cleanup_tasks.chat_id })
+    .from(mastra_memory_cleanup_tasks)
+    .orderBy(mastra_memory_cleanup_tasks.created_at)
+    .limit(limit);
+}
+
+export async function settleMastraMemoryCleanup(chatId: string) {
+  await requireDb()
+    .delete(mastra_memory_cleanup_tasks)
+    .where(eq(mastra_memory_cleanup_tasks.chat_id, chatId));
+}
+
+export async function recordMastraMemoryCleanupFailure(chatId: string, reason: string) {
+  await requireDb()
+    .update(mastra_memory_cleanup_tasks)
+    .set({
+      attempts: sql`${mastra_memory_cleanup_tasks.attempts} + 1`,
+      last_error: reason,
+    })
+    .where(eq(mastra_memory_cleanup_tasks.chat_id, chatId));
 }
 
 /** The journal, backed by the `storage_cleanup_tasks` table. */

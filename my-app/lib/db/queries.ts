@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, desc, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 
 import {
   PLAYABLE_PUBLICATION_STATUS,
@@ -635,7 +635,6 @@ export async function commitPublicationReady({
           id: game_versions.id,
           chat_id: game_versions.chat_id,
           title: game_versions.title,
-          html: game_versions.html,
           status: game_versions.status,
           demo_url: game_versions.demo_url,
           source_snapshot_id: game_versions.source_snapshot_id,
@@ -652,7 +651,14 @@ export async function commitPublicationReady({
         .update(chats)
         .set({
           title: version.title,
-          latest_html: version.html,
+          // Keep the megabyte-sized HTML inside PostgreSQL. Returning it from
+          // the first UPDATE made the transaction pooler buffer it before this
+          // second query could run, leaving the publication idle in transaction.
+          latest_html: sql<string>`(
+            select ${game_versions.html}
+            from ${game_versions}
+            where ${game_versions.id} = ${versionId}
+          )`,
           demo_url: demoUrl,
           source_snapshot_id: version.source_snapshot_id,
           source_manifest_key: version.source_manifest_key,

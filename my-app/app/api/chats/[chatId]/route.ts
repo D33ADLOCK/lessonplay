@@ -1,17 +1,17 @@
 import { auth } from '@clerk/nextjs/server'
 import { NextRequest, NextResponse } from 'next/server'
-import type { UIMessage } from 'ai'
 
-import { readPersistedUIMessage } from '@/lib/agent/persisted-ui-message'
+import type { ChatMessage } from '@/lib/mastra/chat-message'
+import { listLessonPlayMessages } from '@/lib/mastra/memory'
 import {
   getChatMetadata,
   getLatestGameVersion,
-  getMessages,
   updateChatTitle,
 } from '@/lib/db/queries'
 import { deleteChatAndEnqueueStorageCleanup } from '@/lib/db/storage-cleanup'
 import {
   enumerateChatStorage,
+  scheduleMastraMemoryCleanup,
   scheduleChatStorageCleanup,
 } from '@/lib/storage-reconciler-runtime'
 
@@ -24,7 +24,7 @@ function getMessageText(content: unknown) {
     return ''
   }
 
-  const maybeMessage = content as Partial<UIMessage>
+  const maybeMessage = content as Partial<ChatMessage>
 
   if (Array.isArray(maybeMessage.parts)) {
     return maybeMessage.parts
@@ -45,17 +45,13 @@ function getMessageText(content: unknown) {
   return ''
 }
 
-function toResponseMessage(message: Awaited<ReturnType<typeof getMessages>>[number]) {
-  const content = message.content as UIMessage | string
-  const maybeMessage = readPersistedUIMessage(content, message.id) ?? undefined
-
+function toResponseMessage(message: ChatMessage) {
   return {
-    id: maybeMessage?.id || message.id,
+    id: message.id,
     role: message.role,
-    content: getMessageText(content),
-    experimental_content: maybeMessage,
-    parts: maybeMessage?.parts,
-    createdAt: message.created_at.toISOString(),
+    content: getMessageText(message),
+    experimental_content: message,
+    parts: message.parts,
   }
 }
 
@@ -89,7 +85,7 @@ export async function GET(
   // that is still uploading or that failed. `latestGameVersion.status` rides
   // along so the UI can tell "publishing", "ready", and "failed" apart.
   const [messages, latestGameVersion] = await Promise.all([
-    getMessages({ chatId, clerkUserId: userId }),
+    listLessonPlayMessages({ chatId, clerkUserId: userId }),
     getLatestGameVersion({ chatId, clerkUserId: userId }),
   ])
 
@@ -194,6 +190,8 @@ export async function DELETE(
     // enumerated inventory is discarded rather than acted on.
     return NextResponse.json({ error: 'Chat not found' }, { status: 404 })
   }
+
+  scheduleMastraMemoryCleanup(chatId)
 
   // Only now that the chat is really gone is it safe to queue its objects for
   // removal. Scheduling is one bounded write; the deletions themselves run

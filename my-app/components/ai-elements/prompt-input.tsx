@@ -14,7 +14,7 @@ import {
   validateAttachmentFile,
 } from "@/lib/client/upload-attachment";
 import { cn } from "@/lib/utils";
-import type { ChatStatus } from "ai";
+import type { ChatStatus } from "@/lib/mastra/use-chat";
 import {
   ArrowUpIcon,
   FileIcon,

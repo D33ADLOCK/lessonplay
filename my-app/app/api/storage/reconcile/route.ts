@@ -70,6 +70,7 @@ export async function POST(request: NextRequest) {
       sweptAbandonedVersionIds: outcome.sweptAbandonedVersionIds,
       scannedKeys: outcome.scannedKeys,
       liveChatsPresent: outcome.liveChatsPresent,
+      mastraMemoryCleanup: outcome.mastraMemory,
       // The safety valves report themselves: a sweep that declined to run, an
       // ownership check that rejected a recorded key, or a pass that stopped at
       // the deletion ceiling are all anomalies an operator needs to see.

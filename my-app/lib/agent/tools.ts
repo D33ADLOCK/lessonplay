@@ -1,7 +1,6 @@
 import 'server-only'
 
-import { createHash } from 'node:crypto'
-
+import { createTool } from '@mastra/core/tools'
 import { z } from 'zod'
 
 import { getChatMetadata } from '@/lib/db/queries'
@@ -18,13 +17,31 @@ import {
   type PublicationWorkflow,
 } from './publication-workflow'
 import { PROJECT_KINDS, type ProjectKind } from './project-contract.mjs'
-import { createSkillTools } from './tools/skills/loadSkillTool'
+import type { SandboxAdapter } from './generated-code-sandbox'
+
+type ExecuteFunction<T> = T extends { execute?: infer E }
+  ? Extract<E, (...args: any[]) => any>
+  : never
+
+function exposeNativeTool<T extends { execute?: (...args: any[]) => any }, S>(
+  tool: T,
+  inputSchema: S,
+) {
+  return tool as unknown as Omit<T, 'execute' | 'inputSchema'> & {
+    inputSchema: S
+    execute: (
+      input: Parameters<ExecuteFunction<T>>[0],
+      context?: Parameters<ExecuteFunction<T>>[1],
+    ) => ReturnType<ExecuteFunction<T>>
+  }
+}
 
 export function createGameTools({
   chatId,
   clerkUserId,
   draftStore,
   publicationWorkflow,
+  buildSandbox,
 }: {
   chatId: string
   clerkUserId: string
@@ -32,34 +49,37 @@ export function createGameTools({
   draftStore?: DraftRevisionStore
   /** Injectable for the same reason: the tools never own publication state. */
   publicationWorkflow?: PublicationWorkflow
+  buildSandbox?: SandboxAdapter
 }) {
   const resolveDraftStore = () => draftStore ?? getDefaultDraftRevisionStore()
   const resolvePublicationWorkflow = () =>
     publicationWorkflow ?? getDefaultPublicationWorkflow()
+  const writeInputSchema = z.object({
+    kind: z.enum(PROJECT_KINDS).describe(
+      'sandbox-lab for ChemQuest; experiment-lab for ExperimentLab.',
+    ),
+    files: z.array(z.object({
+      path: z.string().min(1),
+      content: z.string(),
+    })).min(1).max(100),
+  })
+  const publishInputSchema = z.object({
+    title: z.string().min(1).max(255),
+    kind: z.enum(PROJECT_KINDS),
+  })
+  const writeOutputSchema = z.object({
+    ok: z.literal(true),
+    revisionId: z.string(),
+    contentHash: z.string(),
+    files: z.array(z.object({ path: z.string(), size: z.number() })),
+  })
   return {
-    ...createSkillTools(),
-    writeLearnLoopFiles: {
+    writeLearnLoopFiles: exposeNativeTool(createTool({
+      id: 'writeLearnLoopFiles',
       description:
         'Write the complete Learn Loop virtual project for this chat as one new revision. Send every file the project needs — src/, tests/, index.html, README.md — because this replaces the whole project: any file you omit is deleted. Declare which engine kind the project is. Call this before publishLearnLoopGame.',
-      inputSchema: z.object({
-        kind: z
-          .enum(PROJECT_KINDS)
-          .describe(
-            'sandbox-lab for a ChemQuest/SandboxLab game (src/content/missions.ts); experiment-lab for an ExperimentLab game (src/content/game.ts).',
-          ),
-        files: z
-          .array(
-            z.object({
-              path: z
-                .string()
-                .min(1)
-                .describe('Project-relative path such as src/content/missions.ts'),
-              content: z.string().describe('Complete file contents.'),
-            }),
-          )
-          .min(1)
-          .max(100),
-      }),
+      inputSchema: writeInputSchema,
+      outputSchema: writeOutputSchema,
       execute: async ({
         kind,
         files,
@@ -79,24 +99,18 @@ export function createGameTools({
         })
 
         return {
-          ok: true,
+          ok: true as const,
           revisionId: revision.revisionId,
           contentHash: revision.contentHash,
           files: revision.manifest.map(({ path, size }) => ({ path, size })),
         }
       },
-    },
-    publishLearnLoopGame: {
+    }), writeInputSchema),
+    publishLearnLoopGame: exposeNativeTool(createTool({
+      id: 'publishLearnLoopGame',
       description:
         'Bundle and publish the current Learn Loop virtual project. Call exactly once after writeLearnLoopFiles has saved the complete source files. You must declare which engine the project is: kind "sandbox-lab" for a ChemQuest / SandboxLab game (content in src/content/missions.ts) or "experiment-lab" for an ExperimentLab discovery game (content in src/content/game.ts). Publication is refused unless that file loads and its game data passes the matching validator.',
-      inputSchema: z.object({
-        title: z.string().min(1).max(255),
-        kind: z
-          .enum(PROJECT_KINDS)
-          .describe(
-            'sandbox-lab for a ChemQuest/SandboxLab game (src/content/missions.ts); experiment-lab for an ExperimentLab game (src/content/game.ts).',
-          ),
-      }),
+      inputSchema: publishInputSchema,
       execute: async ({ title, kind }: { title: string; kind: ProjectKind }) => {
         const chat = await getChatMetadata({ id: chatId, clerkUserId })
 
@@ -152,7 +166,11 @@ export function createGameTools({
 
             let html: string
             try {
-              html = await bundleLearnLoopDraft({ revision, title })
+              html = await bundleLearnLoopDraft({
+                revision,
+                title,
+                ...(buildSandbox ? { sandbox: buildSandbox } : {}),
+              })
             } catch (error) {
               // The snapshot above is already in the bucket. Carrying its keys
               // on the error is the only way the workflow learns they exist —
@@ -196,41 +214,6 @@ export function createGameTools({
           snapshot,
         }
       },
-    },
-    publishGame: {
-      description:
-        'Publish the final self-contained HTML game for preview and persistence. Call exactly once after the game is complete.',
-      inputSchema: z.object({
-        title: z.string().min(1).max(255),
-        html: z.string().min(1),
-      }),
-      execute: async ({ title, html }: { title: string; html: string }) => {
-        const chat = await getChatMetadata({ id: chatId, clerkUserId })
-
-        if (!chat) {
-          throw new Error('Chat not found')
-        }
-
-        const result = await resolvePublicationWorkflow().publish({
-          chatId,
-          clerkUserId,
-          title,
-          intent: 'publish-html',
-          // A raw-HTML publish has no draft revision; the bytes are its
-          // identity, so the same HTML republished is the same attempt.
-          draftRevisionId: null,
-          contentHash: createHash('sha256').update(html, 'utf8').digest('hex'),
-          produceArtifact: async () => ({ html }),
-        })
-
-        if (result.status === 'failed') {
-          throw result.cause instanceof Error
-            ? result.cause
-            : new Error(result.failureReason)
-        }
-
-        return { ok: true, versionId: result.versionId, demoUrl: result.demoUrl }
-      },
-    },
+    }), publishInputSchema),
   }
 }

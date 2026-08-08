@@ -1,4 +1,4 @@
-import type { UIMessage } from 'ai'
+import type { ChatMessage } from '@/lib/mastra/chat-message'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { addAttachmentPartsToMessages } from '@/lib/agent/resolve-message-attachments'
@@ -25,7 +25,7 @@ function userMessage(
   id: string,
   text: string,
   attachmentIds: string[] = [],
-): UIMessage {
+): ChatMessage {
   return {
     id,
     role: 'user',
@@ -72,7 +72,7 @@ describe('addAttachmentPartsToMessages', () => {
         parts: [{ type: 'text', text: '# Chemistry Game Plan' }],
       },
       userMessage('msg_latest', 'Build it now.'),
-    ] satisfies UIMessage[]
+    ] satisfies ChatMessage[]
 
     const resolved = await addAttachmentPartsToMessages({
       messages,

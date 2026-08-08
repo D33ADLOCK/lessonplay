@@ -5,6 +5,7 @@ const getChatMetadata = vi.fn()
 const deleteChatAndEnqueueStorageCleanup = vi.fn()
 const enumerateChatStorage = vi.fn()
 const scheduleChatStorageCleanup = vi.fn()
+const scheduleMastraMemoryCleanup = vi.fn()
 
 vi.mock('@clerk/nextjs/server', () => ({
   auth: (...args: unknown[]) => auth(...args),
@@ -35,7 +36,11 @@ vi.mock('@/lib/storage-reconciler-runtime', () => ({
   enumerateChatStorage: (...args: unknown[]) => enumerateChatStorage(...args),
   scheduleChatStorageCleanup: (...args: unknown[]) =>
     scheduleChatStorageCleanup(...args),
+  scheduleMastraMemoryCleanup: (...args: unknown[]) =>
+    scheduleMastraMemoryCleanup(...args),
 }))
+
+vi.mock('@/lib/mastra/memory', () => ({ listLessonPlayMessages: vi.fn() }))
 
 import { DELETE } from '@/app/api/chats/[chatId]/route'
 
@@ -58,6 +63,7 @@ describe('DELETE /api/chats/[chatId]', () => {
     expect(await response.json()).toEqual({ error: 'Unable to prepare chat deletion' })
     expect(deleteChatAndEnqueueStorageCleanup).not.toHaveBeenCalled()
     expect(scheduleChatStorageCleanup).not.toHaveBeenCalled()
+    expect(scheduleMastraMemoryCleanup).not.toHaveBeenCalled()
   })
 
   it('commits deletion and cleanup keys together before starting cleanup', async () => {
@@ -84,5 +90,6 @@ describe('DELETE /api/chats/[chatId]', () => {
       inventory,
     })
     expect(scheduleChatStorageCleanup).toHaveBeenCalledWith(inventory)
+    expect(scheduleMastraMemoryCleanup).toHaveBeenCalledWith('chat-1')
   })
 })

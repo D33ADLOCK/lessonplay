@@ -1,6 +1,6 @@
 import 'server-only'
 
-import type { FileUIPart, UIMessage } from 'ai'
+import type { ChatMessage, FilePart } from '@/lib/mastra/chat-message'
 
 import {
   attachAttachmentsToChat,
@@ -21,7 +21,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-function getAttachmentIds(message: UIMessage): string[] {
+function getAttachmentIds(message: ChatMessage): string[] {
   if (!isRecord(message.metadata)) {
     return []
   }
@@ -55,11 +55,11 @@ export async function addAttachmentPartsToMessages({
   clerkUserId,
   hydrateMessageId,
 }: {
-  messages: UIMessage[]
+  messages: ChatMessage[]
   chatId: string
   clerkUserId: string
   hydrateMessageId?: string
-}): Promise<UIMessage[]> {
+}): Promise<ChatMessage[]> {
   const attachmentIdsByMessage = new Map<string, string[]>()
   const allAttachmentIds: string[] = []
 
@@ -105,7 +105,7 @@ export async function addAttachmentPartsToMessages({
     throw new AttachmentResolutionError('One or more attachments were not found')
   }
 
-  const filePartsByAttachmentId = new Map<string, FileUIPart>()
+  const filePartsByAttachmentId = new Map<string, FilePart>()
 
   await Promise.all(
     attachments.map(async (attachment) => {

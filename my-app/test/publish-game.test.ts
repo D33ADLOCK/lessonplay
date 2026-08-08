@@ -74,11 +74,6 @@ const DEMO_URL =
 
 let draftStore: DraftRevisionStore
 
-function getPublishGame() {
-  const tools = createGameTools({ chatId: CHAT_ID, clerkUserId: USER_ID })
-  return tools.publishGame
-}
-
 /** Seed the chat's draft with one revision, the way the agent's write tool does. */
 function seedDraft(
   files: Array<{ path: string; content: string }>,
@@ -91,84 +86,6 @@ function seedDraft(
     expectedPreviousRevisionId: null,
   })
 }
-
-describe('publishGame', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    getChatMetadata.mockResolvedValue({ id: CHAT_ID })
-    addGameVersion.mockResolvedValue({ id: 'version-1' })
-    updateChatTitle.mockResolvedValue({ id: CHAT_ID })
-    updateChatLatestHtml.mockResolvedValue({ id: CHAT_ID })
-    getGameVersionByIdempotencyKey.mockResolvedValue(undefined)
-    markPublicationUploading.mockResolvedValue({ id: 'version-1' })
-    markPublicationFailed.mockResolvedValue({ id: 'version-1' })
-    commitPublicationReady.mockResolvedValue({ id: 'version-1', demoUrl: DEMO_URL })
-    uploadGameHtml.mockResolvedValue({ url: DEMO_URL, path: 'chat-123/abc.html' })
-    uploadTextObject.mockImplementation(
-      async ({ path }: { path: string; body: string; contentType: string }) => ({
-        path,
-        url: `https://pub-test.r2.dev/${path}`,
-      }),
-    )
-    bundleLearnLoopDraft.mockResolvedValue('<html>learn loop</html>')
-    draftStore = createDraftRevisionStore(createInMemoryDraftRevisionBackend())
-  })
-
-  it('writes the version + chat html, uploads, and persists the returned demo url', async () => {
-    const publishGame = getPublishGame()
-
-    const result = await publishGame.execute({
-      title: 'My Game',
-      html: '<html>game</html>',
-    })
-
-    // The row is created already carrying its publication state: it enters the
-    // table as `uploading`, never as something that looks finished.
-    expect(addGameVersion).toHaveBeenCalledWith({
-      chatId: CHAT_ID,
-      clerkUserId: USER_ID,
-      title: 'My Game',
-      html: '<html>game</html>',
-      status: 'uploading',
-      idempotencyKey: expect.any(String),
-      draftRevisionId: null,
-    })
-    // Chat pointers are never written ahead of `ready`; they move only in the
-    // final commit, so the chat cannot advertise a game that isn't playable.
-    expect(updateChatLatestHtml).not.toHaveBeenCalled()
-    expect(uploadGameHtml).toHaveBeenCalledWith({
-      chatId: CHAT_ID,
-      html: '<html>game</html>',
-    })
-    expect(commitPublicationReady).toHaveBeenCalledWith({
-      versionId: 'version-1',
-      chatId: CHAT_ID,
-      clerkUserId: USER_ID,
-      demoUrl: DEMO_URL,
-    })
-
-    expect(result).toMatchObject({ ok: true, versionId: 'version-1', demoUrl: DEMO_URL })
-  })
-
-  it('surfaces a storage failure as an error instead of a silent published-but-blank state', async () => {
-    uploadGameHtml.mockRejectedValue(new Error('upload exploded'))
-    const publishGame = getPublishGame()
-
-    await expect(
-      publishGame.execute({ title: 'My Game', html: '<html>game</html>' }),
-    ).rejects.toThrow(/upload exploded/)
-
-    // The demo url is never persisted when upload fails.
-    expect(commitPublicationReady).not.toHaveBeenCalled()
-    // ...and the attempt is durably marked failed with the reason.
-    expect(markPublicationFailed).toHaveBeenCalledWith(
-      expect.objectContaining({
-        versionId: 'version-1',
-        failureReason: expect.stringContaining('upload exploded'),
-      }),
-    )
-  })
-})
 
 describe('publishLearnLoopGame', () => {
   beforeEach(() => {
@@ -509,6 +426,52 @@ describe('PublicationWorkflow', () => {
         clerkUserId: USER_ID,
       }),
     ).toBeUndefined()
+  })
+
+  it('preserves the original publication error when recording the failure also loses the database', async () => {
+    const store = createInMemoryPublicationStore()
+    const commitError = new Error(
+      'write CONNECTION_CLOSED aws-1-ap-northeast-1.pooler.supabase.com:6543',
+    )
+    const recordError = new Error('database is still unavailable')
+    const markFailed = vi.fn(async () => {
+      throw recordError
+    })
+    const recordAbandonedObjects = vi.fn(store.recordAbandonedObjects)
+    const workflow = createPublicationWorkflow({
+      store: {
+        ...store,
+        commitReady: vi.fn(async () => {
+          throw commitError
+        }),
+        markFailed,
+        recordAbandonedObjects,
+      },
+      uploadHtml: vi.fn(async () => ({ url: DEMO_URL, path: 'chat-workflow/a.html' })),
+    })
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    try {
+      const result = await workflow.publish(publishInput())
+
+      expect(result).toMatchObject({
+        status: 'failed',
+        failedStage: 'uploading',
+        failureReason: commitError.message,
+        cause: commitError,
+      })
+      expect(markFailed).toHaveBeenCalledOnce()
+      expect(recordAbandonedObjects).toHaveBeenCalledWith({
+        chatId: WORKFLOW_CHAT,
+        objectKeys: ['chat-workflow/a.html'],
+      })
+      expect(consoleError).toHaveBeenCalledWith(
+        'Failed to record publication failure',
+        recordError,
+      )
+    } finally {
+      consoleError.mockRestore()
+    }
   })
 
   it('records a reason and an abandoned-object record on a failed attempt', async () => {

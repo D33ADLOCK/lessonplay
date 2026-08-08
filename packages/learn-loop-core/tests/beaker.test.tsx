@@ -33,6 +33,34 @@ describe("Beaker", () => {
     expect(container.querySelector(".beaker__liquid.is-colour")).not.toBeNull();
   });
 
+  it("uses the recorded colour for a color-change visual", () => {
+    const { container: red } = render(
+      <Beaker
+        visual="color-change"
+        cloudy={false}
+        readout={{ kind: "color", value: "red" }}
+      />,
+    );
+    const { container: blue } = render(
+      <Beaker
+        visual="color-change"
+        cloudy={false}
+        readout={{ kind: "color", value: "blue" }}
+      />,
+    );
+
+    expect(
+      red
+        .querySelector<HTMLElement>(".beaker__liquid")
+        ?.style.getPropertyValue("--xl-colour-top"),
+    ).toBe("#ff6b6b");
+    expect(
+      blue
+        .querySelector<HTMLElement>(".beaker__liquid")
+        ?.style.getPropertyValue("--xl-colour-top"),
+    ).toBe("#5ca9ff");
+  });
+
   it("renders escaping bubbles and a gas chip when a gasLabel is given", () => {
     const { container, queryByText } = render(
       <Beaker visual="gas" cloudy={false} gasLabel="H₂" />,

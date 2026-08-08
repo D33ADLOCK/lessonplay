@@ -137,7 +137,9 @@ describe('DraftRevisionStore', () => {
       expectedPreviousRevisionId: first.revisionId,
     })
 
-    expect(second.revisionId).not.toBe(first.revisionId)
+    expect((second as { revisionId: string }).revisionId).not.toBe(
+      (first as { revisionId: string }).revisionId,
+    )
     expect(second.previousRevisionId).toBe(first.revisionId)
     await expect(store.getLatestRevision(CHAT_ID)).resolves.toMatchObject({
       revisionId: second.revisionId,
@@ -443,7 +445,9 @@ describe('writeLearnLoopFiles tool', () => {
       files: [{ path: 'src/main.tsx', content: 'two' }],
     })
 
-    expect(second.revisionId).not.toBe(first.revisionId)
+    expect((second as { revisionId: string }).revisionId).not.toBe(
+      (first as { revisionId: string }).revisionId,
+    )
     await expect(store.getLatestRevision(CHAT_ID)).resolves.toMatchObject({
       files: { 'src/main.tsx': 'two' },
     })

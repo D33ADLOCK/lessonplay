@@ -221,3 +221,21 @@ export type StorageCleanupTaskRow = InferSelectModel<typeof storage_cleanup_task
 export type NewStorageCleanupTaskRow = InferInsertModel<
   typeof storage_cleanup_tasks
 >;
+
+/** Durable tombstones for Mastra threads whose owning chat was deleted. */
+export const mastra_memory_cleanup_tasks = pgTable(
+  "mastra_memory_cleanup_tasks",
+  {
+    chat_id: uuid("chat_id").primaryKey().notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    last_error: text("last_error"),
+    created_at: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updated_at: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => ({ attemptsIdx: index("mastra_memory_cleanup_attempts_idx").on(table.attempts) }),
+);

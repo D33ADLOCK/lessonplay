@@ -1,11 +1,16 @@
-import { getToolName, isToolUIPart, type UIMessage, type ToolUIPart } from 'ai'
+import {
+  getToolName,
+  isToolPart,
+  type ChatMessage,
+  type ToolPart,
+} from '@/lib/mastra/chat-message'
 
-export const PUBLISH_GAME_TOOL = 'publishGame'
 export const PUBLISH_LEARN_LOOP_GAME_TOOL = 'publishLearnLoopGame'
+const LEGACY_PUBLISH_GAME_TOOL = 'publishGame'
 
 export type PublishToolName =
-  | typeof PUBLISH_GAME_TOOL
   | typeof PUBLISH_LEARN_LOOP_GAME_TOOL
+  | typeof LEGACY_PUBLISH_GAME_TOOL
 
 export type PublishViewModel = {
   tool: PublishToolName
@@ -16,10 +21,7 @@ export type PublishViewModel = {
 }
 
 function isPublishToolName(toolName: string): toolName is PublishToolName {
-  return (
-    toolName === PUBLISH_GAME_TOOL ||
-    toolName === PUBLISH_LEARN_LOOP_GAME_TOOL
-  )
+  return toolName === PUBLISH_LEARN_LOOP_GAME_TOOL || toolName === LEGACY_PUBLISH_GAME_TOOL
 }
 
 function readStringProperty(value: unknown, property: string) {
@@ -43,18 +45,16 @@ function didOutputFail(output: unknown) {
 }
 
 export function toPublishViewModel(
-  part: ToolUIPart,
+  part: ToolPart,
 ): PublishViewModel | undefined {
   const tool = getToolName(part)
   if (!isPublishToolName(tool)) return undefined
-
-  const isLearnLoop = tool === PUBLISH_LEARN_LOOP_GAME_TOOL
 
   if (part.state === 'output-error') {
     return {
       tool,
       status: 'failed',
-      title: isLearnLoop ? 'Build failed' : 'Publish failed',
+      title: 'Build failed',
       error: part.errorText || 'The publisher returned an unknown error.',
     }
   }
@@ -64,7 +64,7 @@ export function toPublishViewModel(
       return {
         tool,
         status: 'failed',
-        title: isLearnLoop ? 'Build failed' : 'Publish failed',
+        title: 'Build failed',
         error:
           readStringProperty(part.output, 'error') ||
           'The publisher returned an unknown error.',
@@ -76,7 +76,7 @@ export function toPublishViewModel(
       return {
         tool,
         status: 'failed',
-        title: isLearnLoop ? 'Build failed' : 'Publish failed',
+        title: 'Build failed',
         error: 'Publishing completed without a preview URL.',
       }
     }
@@ -92,18 +92,18 @@ export function toPublishViewModel(
   return {
     tool,
     status: 'running',
-    title: isLearnLoop ? 'Building game...' : 'Publishing game...',
+    title: 'Building game...',
   }
 }
 
 export function selectLatestPublishedDemoUrl(
-  messages: UIMessage[],
+  messages: ChatMessage[],
 ): string | undefined {
   let latest: string | undefined
 
   for (const message of messages) {
     for (const part of message.parts) {
-      if (!isToolUIPart(part)) continue
+      if (!isToolPart(part)) continue
 
       const publish = toPublishViewModel(part)
       if (publish?.status === 'succeeded') {

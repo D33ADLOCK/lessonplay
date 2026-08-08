@@ -8,6 +8,7 @@ type Env = Record<string, string | undefined>
 
 const REQUIRED_KEYS = [
   'DAYTONA_API_KEY',
+  'DAYTONA_NETWORK_ALLOW_LIST',
   'R2_S3_ENDPOINT',
   'R2_ACCESS_KEY_ID',
   'R2_SECRET_ACCESS_KEY',
@@ -65,10 +66,9 @@ export function createChatWorkspace(
     ephemeral: true,
     autoStopInterval: 5,
     autoDeleteInterval: 0,
-    // Hosted release validation requires this list. Local diagnostics may omit
-    // it temporarily when investigating R2 connectivity.
-    networkBlockAll: Boolean(networkAllowList),
-    networkAllowList: networkAllowList || undefined,
+    // A non-empty CIDR list makes Daytona install an allow-only egress policy.
+    // Daytona rejects combining this setting with `networkBlockAll: true`.
+    networkAllowList: networkAllowList!,
     env: {},
     labels: { app: 'lessonplay', workspace: hash },
   })

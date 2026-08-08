@@ -12,6 +12,7 @@ import {
 
 const ENV = {
   DAYTONA_API_KEY: 'daytona-test-key',
+  DAYTONA_NETWORK_ALLOW_LIST: '203.0.113.0/24',
   DAYTONA_SNAPSHOT: 'lessonplay-runtime-v1',
   R2_S3_ENDPOINT: 'https://example.r2.cloudflarestorage.com',
   R2_S3_REGION: 'auto',
@@ -72,6 +73,7 @@ describe('Mastra chat workspace', () => {
     } catch (error) {
       expect(error).toMatchObject({
         missing: [
+          'DAYTONA_NETWORK_ALLOW_LIST',
           'R2_S3_ENDPOINT',
           'R2_ACCESS_KEY_ID',
           'R2_SECRET_ACCESS_KEY',

@@ -60,11 +60,13 @@ Names only; the values are secrets and live in the dashboard.
 - `DAYTONA_API_URL` (optional)
 - `DAYTONA_TARGET` (optional)
 - `DAYTONA_SNAPSHOT` (optional, recommended to avoid per-sandbox runtime install)
-- `DAYTONA_NETWORK_ALLOW_LIST` (required in preview/production; comma-separated R2 CIDRs)
+- `DAYTONA_NETWORK_ALLOW_LIST` (required for every generated-code workspace;
+  comma-separated CIDRs for R2 and DNS, plus the npm registry until a prepared
+  `DAYTONA_SNAPSHOT` contains the build runtime)
 - `MASTRA_DB_SCHEMA` (optional; defaults to `mastra`)
 
-Local smoke tests may omit the allow list while diagnosing R2 connectivity.
-Hosted generation fails configuration validation when it is missing or blank.
+Workspace creation and hosted generation fail closed when the allow list is
+missing or blank. Hosted release validation also rejects malformed CIDRs.
 
 **Daily generation quota (Upstash Redis)**
 - `UPSTASH_REDIS_REST_URL`

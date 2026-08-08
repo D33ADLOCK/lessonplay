@@ -177,6 +177,7 @@ function isValidCidrList(value: string | undefined) {
     if (parts.length !== 2) return false
     const [address, prefix] = parts
     const version = isIP(address)
+    if (!/^\d+$/.test(prefix)) return false
     const bits = Number(prefix)
     return version !== 0 && Number.isInteger(bits) && bits >= 0 &&
       bits <= (version === 4 ? 32 : 128)

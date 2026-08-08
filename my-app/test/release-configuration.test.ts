@@ -105,9 +105,11 @@ describe('required configuration (fail closed)', () => {
   })
 
   it('rejects malformed hosted network allow lists', () => {
-    expect(() => resolveReleaseConfiguration(productionEnv({
-      DAYTONA_NETWORK_ALLOW_LIST: 'not-a-cidr',
-    }))).toThrowError(ReleaseConfigurationError)
+    for (const value of ['not-a-cidr', '192.0.2.1/', '192.0.2.1/0x10']) {
+      expect(() => resolveReleaseConfiguration(productionEnv({
+        DAYTONA_NETWORK_ALLOW_LIST: value,
+      }))).toThrowError(ReleaseConfigurationError)
+    }
   })
 })
 

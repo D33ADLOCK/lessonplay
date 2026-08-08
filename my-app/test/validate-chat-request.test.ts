@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { validateChatRequest } from '@/lib/agent/validate-chat-request'
+import {
+  MAX_PAYLOAD_BYTES,
+  validateChatRequest,
+} from '@/lib/agent/validate-chat-request'
 import type { ChatMessage } from '@/lib/mastra/chat-message'
 
 function userText(text: string): ChatMessage {
@@ -20,17 +23,32 @@ describe('validateChatRequest', () => {
   })
 
   it('rejects missing and malformed turns', () => {
-    expect(validateChatRequest({ message: undefined }).ok).toBe(false)
-    expect(validateChatRequest({ message: [] }).ok).toBe(false)
+    expect(validateChatRequest({ message: undefined })).toEqual({
+      ok: false,
+      error: 'Invalid message format',
+    })
+    expect(validateChatRequest({ message: [] })).toEqual({
+      ok: false,
+      error: 'Invalid message format',
+    })
     expect(validateChatRequest({
       message: { role: 'user', parts: 'not-an-array' },
-    }).ok).toBe(false)
+    })).toEqual({ ok: false, error: 'Invalid message format' })
   })
 
   it('rejects assistant and empty-text turns', () => {
     expect(validateChatRequest({
       message: { id: 'a', role: 'assistant', parts: [{ type: 'text', text: 'x' }] },
-    }).ok).toBe(false)
-    expect(validateChatRequest({ message: userText('') }).ok).toBe(false)
+    })).toEqual({ ok: false, error: 'Invalid message format' })
+    expect(validateChatRequest({ message: userText('') })).toEqual({
+      ok: false,
+      error: 'Invalid message format',
+    })
+  })
+
+  it('rejects payloads above the size limit', () => {
+    expect(validateChatRequest({
+      message: userText('x'.repeat(MAX_PAYLOAD_BYTES)),
+    })).toEqual({ ok: false, error: 'Payload too large' })
   })
 })

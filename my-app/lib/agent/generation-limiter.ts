@@ -93,7 +93,8 @@ export async function consumeDailyGenerationStart(
   try {
     const activeLimiter = limiter ?? (await getDefaultLimiter())
     result = await activeLimiter.limit(clerkUserId)
-  } catch {
+  } catch (error) {
+    console.error('Generation quota check failed', error)
     return { allowed: false, reason: 'unavailable' }
   }
 

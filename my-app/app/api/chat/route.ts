@@ -6,13 +6,17 @@ import {
   addAttachmentPartsToMessages,
   AttachmentResolutionError,
 } from '@/lib/agent/resolve-message-attachments'
-import { validateChatRequest } from '@/lib/agent/validate-chat-request'
+import {
+  MAX_PAYLOAD_BYTES,
+  validateChatRequest,
+} from '@/lib/agent/validate-chat-request'
 import {
   getReleaseConfiguration,
   ReleaseConfigurationError,
 } from '@/lib/config/release-configuration'
 import { createChat, getChatMetadata } from '@/lib/db/queries'
 import { toChatStreamResponse } from '@/lib/mastra/chat-stream'
+import { toMastraInputMessage } from '@/lib/mastra/chat-message'
 import { createLessonPlayAgent } from '@/lib/mastra/lessonplay-agent'
 import { lessonPlayMemoryScope, listLessonPlayMessages } from '@/lib/mastra/memory'
 
@@ -29,6 +33,10 @@ export async function POST(request: NextRequest) {
     releaseConfig = getReleaseConfiguration()
   } catch (error) {
     if (error instanceof ReleaseConfigurationError) {
+      console.error('Release configuration rejected chat generation', {
+        mode: error.mode,
+        missing: error.missing,
+      })
       return NextResponse.json(
         { error: 'Generation is temporarily unavailable.' },
         { status: 503 },
@@ -44,25 +52,15 @@ export async function POST(request: NextRequest) {
     )
   }
 
+  const declaredLength = Number(request.headers.get('content-length'))
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_PAYLOAD_BYTES) {
+    return NextResponse.json({ error: 'Payload too large' }, { status: 413 })
+  }
+
   const body = await request.json().catch(() => null)
   const validation = validateChatRequest({ message: body?.message })
   if (!validation.ok) {
     return NextResponse.json({ error: validation.error }, { status: 400 })
-  }
-
-  const quota = await consumeDailyGenerationStart(userId)
-  if (!quota.allowed) {
-    if (quota.reason === 'unavailable') {
-      return NextResponse.json(
-        { error: 'Generation is temporarily unavailable.' },
-        { status: 503 },
-      )
-    }
-    const retryAfterSeconds = Math.max(1, Math.ceil((quota.resetAt - Date.now()) / 1000))
-    return NextResponse.json(
-      { error: 'Daily generation limit reached.', resetAt: quota.resetAt },
-      { status: 429, headers: { 'Retry-After': String(retryAfterSeconds) } },
-    )
   }
 
   const chatId = typeof body?.chatId === 'string' && body.chatId
@@ -95,18 +93,27 @@ export async function POST(request: NextRequest) {
     throw error
   }
 
-  // Re-check immediately before the paid model step.
-  if (!releaseConfig.generationEnabled) {
+  const quota = await consumeDailyGenerationStart(userId)
+  if (!quota.allowed) {
+    if (quota.reason === 'unavailable') {
+      return NextResponse.json(
+        { error: 'Generation is temporarily unavailable.' },
+        { status: 503 },
+      )
+    }
+    const retryAfterSeconds = Math.max(1, Math.ceil((quota.resetAt - Date.now()) / 1000))
     return NextResponse.json(
-      { error: 'Generation is currently disabled.' },
-      { status: 503 },
+      { error: 'Daily generation limit reached.', resetAt: quota.resetAt },
+      { status: 429, headers: { 'Retry-After': String(retryAfterSeconds) } },
     )
   }
 
+  // Retain this side-effecting read: it imports pre-Mastra chat history into
+  // Mastra memory once when an old thread is first opened.
   await listLessonPlayMessages({ clerkUserId: userId, chatId })
   const session = await createLessonPlayAgent({ clerkUserId: userId, chatId })
   try {
-    const result = await session.agent.stream([userMessage] as never, {
+    const result = await session.agent.stream([toMastraInputMessage(userMessage)], {
       memory: lessonPlayMemoryScope({ clerkUserId: userId, chatId }),
       savePerStep: true,
       abortSignal: request.signal,

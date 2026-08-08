@@ -27,25 +27,34 @@ const PROJECT_ROOT = SANDBOX_BUILD_DIR
 const GATE_ROOT = SANDBOX_GATE_DIR
 
 const GUARANTEES: Readonly<Record<SandboxGuarantee, boolean>> = {
-  'no-secrets-in-environment': true,
+  'no-secrets-in-environment': false,
   'read-only-filesystem': false,
   'network-disabled': false,
   'cpu-limit': true,
   'memory-limit': true,
-  'process-limit': true,
+  'process-limit': false,
   'time-limit': true,
-  'restricted-imports': true,
+  'restricted-imports': false,
   'output-size-cap': true,
-  'temp-dir-cleanup': true,
+  'temp-dir-cleanup': false,
   'descendant-teardown': true,
 }
 
 function safePath(root: string, relativePath: string) {
-  const normalized = path.posix.normalize(relativePath)
-  if (!relativePath || path.posix.isAbsolute(relativePath) || normalized.startsWith('../')) {
+  const resolvedRoot = path.posix.resolve(root)
+  const resolved = path.posix.resolve(resolvedRoot, relativePath)
+  const relative = path.posix.relative(resolvedRoot, resolved)
+  if (
+    !relativePath ||
+    path.posix.isAbsolute(relativePath) ||
+    relativePath.split('/').includes('..') ||
+    !relative ||
+    relative.startsWith('../') ||
+    path.posix.isAbsolute(relative)
+  ) {
     throw new Error('The build contains an invalid relative path.')
   }
-  return path.posix.join(root, normalized)
+  return resolved
 }
 
 async function runWorker(
@@ -63,6 +72,8 @@ async function runWorker(
       'sh',
       [
         '-c',
+        // This is a user-level ceiling, not a per-worker cgroup. Daytona's
+        // sandbox teardown remains the descendant-process boundary.
         `ulimit -u ${request.limits.maxProcesses}; exec node "$1" "$2"`,
         'lessonplay-worker',
         request.entry,
@@ -131,7 +142,7 @@ export function createDaytonaBuildSandbox(session: ChatWorkspace): SandboxAdapte
         'sh',
         [
           '-c',
-          `mkdir -p '${RUNTIME_ROOT}' '${PROJECT_ROOT}' '${GATE_ROOT}' && if [ ! -d '${RUNTIME_ROOT}/node_modules/vite' ]; then npm install --ignore-scripts --no-audit --no-fund --omit=dev; fi`,
+          `mkdir -p '${RUNTIME_ROOT}' '${PROJECT_ROOT}' '${GATE_ROOT}' && if [ "$(cat '${RUNTIME_ROOT}/.lessonplay-runtime-version' 2>/dev/null)" != '${SANDBOX_RUNTIME_VERSION}' ]; then npm install --ignore-scripts --no-audit --no-fund --omit=dev && printf '%s' '${SANDBOX_RUNTIME_VERSION}' > '${RUNTIME_ROOT}/.lessonplay-runtime-version'; fi`,
         ],
         { cwd: RUNTIME_ROOT, timeout: 120_000, maxRetainedBytes: 1_000_000 },
       )

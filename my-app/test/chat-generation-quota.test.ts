@@ -44,6 +44,7 @@ vi.mock('@/lib/mastra/memory', () => ({
   listLessonPlayMessages: vi.fn().mockResolvedValue([]),
 }))
 vi.mock('@/lib/agent/validate-chat-request', () => ({
+  MAX_PAYLOAD_BYTES: 2_000_000,
   validateChatRequest: (...args: unknown[]) => validateChatRequest(...args),
 }))
 vi.mock('@/lib/agent/generation-limiter', () => ({
@@ -61,8 +62,12 @@ vi.mock('@/lib/db/queries', () => ({
 import { resetReleaseConfigurationForTest } from '@/lib/config/release-configuration'
 import { POST } from '@/app/api/chat/route'
 
-function fakeRequest(body: unknown) {
-  return { json: async () => body } as unknown as Parameters<typeof POST>[0]
+function fakeRequest(body: unknown, headers: HeadersInit = {}) {
+  return {
+    headers: new Headers(headers),
+    json: async () => body,
+    signal: new AbortController().signal,
+  } as unknown as Parameters<typeof POST>[0]
 }
 
 function allowed(remaining: number) {
@@ -83,6 +88,7 @@ describe('POST /api/chat daily generation quota', () => {
     })
     addAttachmentPartsToMessages.mockImplementation(async ({ messages }) => messages)
     agentStream.mockResolvedValue({})
+    destroyWorkspace.mockResolvedValue(undefined)
     consumeDailyGenerationStart.mockResolvedValue(allowed(2))
   })
 
@@ -114,7 +120,7 @@ describe('POST /api/chat daily generation quota', () => {
       resetAt,
     })
 
-    const response = await POST(fakeRequest({ messages: [{ id: 'm1', role: 'user' }] }))
+    const response = await POST(fakeRequest({ message: { id: 'm1', role: 'user' } }))
 
     expect(response.status).toBe(429)
     expect(agentStream).not.toHaveBeenCalled()
@@ -130,11 +136,11 @@ describe('POST /api/chat daily generation quota', () => {
     )
 
     auth.mockResolvedValue({ userId: 'user-1' })
-    const exhausted = await POST(fakeRequest({ messages: [{ id: 'm1', role: 'user' }] }))
+    const exhausted = await POST(fakeRequest({ message: { id: 'm1', role: 'user' } }))
     expect(exhausted.status).toBe(429)
 
     auth.mockResolvedValue({ userId: 'user-2' })
-    const fresh = await POST(fakeRequest({ messages: [{ id: 'm1', role: 'user' }] }))
+    const fresh = await POST(fakeRequest({ message: { id: 'm1', role: 'user' } }))
     expect(fresh.status).toBe(200)
 
     expect(consumeDailyGenerationStart).toHaveBeenNthCalledWith(1, 'user-1')
@@ -146,7 +152,7 @@ describe('POST /api/chat daily generation quota', () => {
     process.env.GENERATION_ENABLED = 'false'
     resetReleaseConfigurationForTest()
 
-    const response = await POST(fakeRequest({ messages: [{ id: 'm1', role: 'user' }] }))
+    const response = await POST(fakeRequest({ message: { id: 'm1', role: 'user' } }))
 
     expect(response.status).toBe(503)
     expect(consumeDailyGenerationStart).not.toHaveBeenCalled()
@@ -154,21 +160,37 @@ describe('POST /api/chat daily generation quota', () => {
   })
 
   it('does not consume a start when the request shape is invalid', async () => {
-    validateChatRequest.mockReturnValue({ ok: false, error: 'At least one message is required' })
+    validateChatRequest.mockReturnValue({ ok: false, error: 'Invalid message format' })
 
-    const response = await POST(fakeRequest({ messages: [] }))
+    const response = await POST(fakeRequest({ message: null }))
 
     expect(response.status).toBe(400)
     expect(consumeDailyGenerationStart).not.toHaveBeenCalled()
     expect(agentStream).not.toHaveBeenCalled()
   })
 
+  it('rejects a declared oversized body before parsing or charging quota', async () => {
+    const response = await POST(fakeRequest(null, { 'content-length': '2000001' }))
+
+    expect(response.status).toBe(413)
+    expect(validateChatRequest).not.toHaveBeenCalled()
+    expect(consumeDailyGenerationStart).not.toHaveBeenCalled()
+  })
+
   it('fails closed with 503 and no Grok call when the limiter is unavailable', async () => {
     consumeDailyGenerationStart.mockResolvedValue({ allowed: false, reason: 'unavailable' })
 
-    const response = await POST(fakeRequest({ messages: [{ id: 'm1', role: 'user' }] }))
+    const response = await POST(fakeRequest({ message: { id: 'm1', role: 'user' } }))
 
     expect(response.status).toBe(503)
     expect(agentStream).not.toHaveBeenCalled()
+  })
+
+  it('destroys the workspace when agent streaming fails', async () => {
+    agentStream.mockRejectedValue(new Error('model failed'))
+
+    await expect(POST(fakeRequest({ message: { id: 'm1' } }))).rejects.toThrow('model failed')
+
+    expect(destroyWorkspace).toHaveBeenCalledOnce()
   })
 })

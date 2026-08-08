@@ -42,14 +42,16 @@ async function main() {
       'sh',
       [
         '-c',
-        `printf 'uid='; id -u; printf 'credential='; test -e '${session.credentialPath}' && echo present || echo absent; printf 'root='; test -r '${session.hiddenMountPath}/${session.prefix}/from-host.txt' && echo readable || echo hidden`,
+        `printf 'uid='; id -u; printf 'credential='; test -e '${session.credentialPath}' && echo present || echo absent; printf 'bucketMount='; mountpoint -q '${session.hiddenMountPath}' && echo present || echo absent; printf 'workspaceMount='; mountpoint -q '${session.mountPath}' && echo present || echo absent`,
       ],
       { cwd: '/home/daytona' },
     )
     if (
       !isolation.success ||
+      isolation.stdout.includes('uid=0') ||
       !isolation.stdout.includes('credential=absent') ||
-      !isolation.stdout.includes('root=hidden')
+      !isolation.stdout.includes('bucketMount=absent') ||
+      !isolation.stdout.includes('workspaceMount=present')
     ) {
       throw new Error(`R2 isolation check failed: ${isolation.stdout.trim()}`)
     }

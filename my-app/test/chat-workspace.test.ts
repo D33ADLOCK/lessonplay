@@ -51,9 +51,9 @@ describe('Mastra chat workspace', () => {
     )
 
     expect(
-      new Set([one.workspace.id, anotherUser.workspace.id, anotherChat.workspace.id]),
-    ).toHaveLength(3)
-    expect(new Set([one.prefix, anotherUser.prefix, anotherChat.prefix])).toHaveLength(3)
+      new Set([one.workspace.id, anotherUser.workspace.id, anotherChat.workspace.id]).size,
+    ).toBe(3)
+    expect(new Set([one.prefix, anotherUser.prefix, anotherChat.prefix]).size).toBe(3)
   })
 
   it('fails closed and names every missing provider setting', () => {

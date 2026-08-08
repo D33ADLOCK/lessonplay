@@ -1,3 +1,5 @@
+import { isIP } from 'node:net'
+
 /**
  * Release Configuration — the single boundary that answers four release-time
  * questions for the whole application, so that no other module reads the raw
@@ -49,8 +51,8 @@ export interface ExecutorDescriptor {
 }
 
 /**
- * Thrown when required configuration is absent for the resolved mode. Carries
- * the *names* of the missing values (never their would-be secret values) so a
+ * Thrown when required configuration is absent or invalid for the resolved
+ * mode. Carries the *names* of those values (never their secret values) so a
  * deployment failure is legible without leaking anything.
  */
 export class ReleaseConfigurationError extends Error {
@@ -59,7 +61,7 @@ export class ReleaseConfigurationError extends Error {
 
   constructor(mode: RuntimeMode, missing: readonly string[]) {
     super(
-      `Release configuration for "${mode}" is incomplete. Missing required values: ${missing.join(
+      `Release configuration for "${mode}" is incomplete. Missing or invalid values: ${missing.join(
         ', ',
       )}.`,
     )
@@ -102,6 +104,7 @@ const HOSTED_REQUIRED_KEYS = [
   'POSTGRES_URL',
   'XAI_API_KEY',
   'DAYTONA_API_KEY',
+  'DAYTONA_NETWORK_ALLOW_LIST',
   'UPSTASH_REDIS_REST_URL',
   'UPSTASH_REDIS_REST_TOKEN',
   'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY',
@@ -114,9 +117,8 @@ const HOSTED_REQUIRED_KEYS = [
 ] as const
 
 /**
- * Additional secrets a public production deployment needs: the R2 buckets that
- * hold published game artifacts and the public app URL. Enforced in
- * `production` only.
+ * Additional configuration a public production deployment needs. R2 settings
+ * are already hosted requirements; production adds only the public app URL.
  */
 const PRODUCTION_REQUIRED_KEYS = [
   ...HOSTED_REQUIRED_KEYS,
@@ -140,20 +142,20 @@ type Env = Record<string, string | undefined>
 /**
  * Resolve the deployment shape.
  *
- * `RELEASE_MODE` is an explicit override (used by tests and by anyone who wants
- * to pin a mode). Otherwise the mode is derived from Vercel's `VERCEL_ENV`:
- * `production` and `preview` map through directly; everything else — including
- * a plain local machine with no `VERCEL_ENV` — is `local`.
+ * Vercel's environment is the security floor. `RELEASE_MODE` may raise that
+ * floor (for example preview to production), but can never turn a hosted
+ * deployment into local mode.
  */
 function resolveRuntimeMode(env: Env): RuntimeMode {
   const override = env.RELEASE_MODE?.trim().toLowerCase()
+  const vercelEnv = env.VERCEL_ENV?.trim().toLowerCase()
+  if (vercelEnv === 'production') return 'production'
+  if (vercelEnv === 'preview') {
+    return override === 'production' ? 'production' : 'preview'
+  }
   if (override === 'local' || override === 'preview' || override === 'production') {
     return override
   }
-
-  const vercelEnv = env.VERCEL_ENV?.trim().toLowerCase()
-  if (vercelEnv === 'production') return 'production'
-  if (vercelEnv === 'preview') return 'preview'
   return 'local'
 }
 
@@ -166,6 +168,19 @@ function resolveGenerationEnabled(env: Env): boolean {
 /** A value counts as present only when it is a non-empty, non-blank string. */
 function isPresent(value: string | undefined): boolean {
   return typeof value === 'string' && value.trim().length > 0
+}
+
+function isValidCidrList(value: string | undefined) {
+  if (!isPresent(value)) return false
+  return value!.split(',').every((entry) => {
+    const parts = entry.trim().split('/')
+    if (parts.length !== 2) return false
+    const [address, prefix] = parts
+    const version = isIP(address)
+    const bits = Number(prefix)
+    return version !== 0 && Number.isInteger(bits) && bits >= 0 &&
+      bits <= (version === 4 ? 32 : 128)
+  })
 }
 
 /**
@@ -183,7 +198,11 @@ export function resolveReleaseConfiguration(
 ): ReleaseConfiguration {
   const mode = resolveRuntimeMode(env)
 
-  const missing = requiredKeysFor(mode).filter((key) => !isPresent(env[key]))
+  const missing = requiredKeysFor(mode).filter((key) =>
+    key === 'DAYTONA_NETWORK_ALLOW_LIST'
+      ? !isValidCidrList(env[key])
+      : !isPresent(env[key]),
+  )
   if (missing.length > 0) {
     throw new ReleaseConfigurationError(mode, missing)
   }

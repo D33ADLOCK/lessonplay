@@ -46,6 +46,24 @@ export type ChatStreamEvent =
   | { type: 'finish' }
   | { type: 'error'; error: string }
 
+/** Convert the browser contract at the single Mastra input boundary. */
+export function toMastraInputMessage(message: ChatMessage): MastraDBMessage {
+  const parts = message.parts.flatMap((part): MastraMessagePart[] => {
+    if (part.type === 'text') return [part]
+    if (part.type === 'file') {
+      return [{ type: 'file', mimeType: part.mediaType, data: part.url }]
+    }
+    return []
+  })
+
+  return {
+    id: message.id,
+    role: message.role,
+    createdAt: new Date(),
+    content: { format: 2, parts, metadata: message.metadata },
+  }
+}
+
 export function isTextPart(part: ChatMessagePart): part is TextPart {
   return part.type === 'text'
 }
@@ -61,3 +79,4 @@ export function isToolPart(part: ChatMessagePart): part is ToolPart {
 export function getToolName(part: ToolPart) {
   return part.type.slice('tool-'.length)
 }
+import type { MastraDBMessage, MastraMessagePart } from '@mastra/core/agent'

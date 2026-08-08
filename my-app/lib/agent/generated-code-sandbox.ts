@@ -300,9 +300,21 @@ function findAppRoot(workspaceRoot: string) {
 
 /** Writes a whole project file map into `dir`, creating parent directories as needed. */
 async function materialiseProject(dir: string, project: SandboxProjectFiles) {
+  const resolvedDir = path.resolve(dir)
   await Promise.all(
     Object.entries(project).map(async ([relativePath, content]) => {
-      const absolutePath = path.join(dir, relativePath)
+      const absolutePath = path.resolve(resolvedDir, relativePath)
+      const relativeToDir = path.relative(resolvedDir, absolutePath)
+      if (
+        !relativePath ||
+        path.isAbsolute(relativePath) ||
+        relativePath.split(/[\\/]/).includes('..') ||
+        !relativeToDir ||
+        relativeToDir.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(relativeToDir)
+      ) {
+        throw new Error(`Refusing to write outside the build directory: ${relativePath}`)
+      }
       await mkdir(path.dirname(absolutePath), { recursive: true })
       await writeFile(absolutePath, content)
     }),
@@ -436,7 +448,12 @@ export function createLocalChildProcessSandbox(): SandboxAdapter {
       const projectDir = await realpath(
         await mkdtemp(path.join(tempParentDir, 'learn-loop-build-')),
       )
-      await materialiseProject(projectDir, project)
+      try {
+        await materialiseProject(projectDir, project)
+      } catch (error) {
+        await rm(projectDir, { recursive: true, force: true })
+        throw error
+      }
 
       return {
         appRoot,
@@ -489,7 +506,12 @@ export function createFakeSandbox(
       const projectDir = await realpath(
         await mkdtemp(path.join(tempParentDir, 'learn-loop-build-')),
       )
-      await materialiseProject(projectDir, project)
+      try {
+        await materialiseProject(projectDir, project)
+      } catch (error) {
+        await rm(projectDir, { recursive: true, force: true })
+        throw error
+      }
 
       return {
         // A fake never runs a real worker, so the layout only has to make the

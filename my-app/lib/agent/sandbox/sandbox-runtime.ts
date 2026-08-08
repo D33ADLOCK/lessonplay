@@ -90,7 +90,7 @@ export async function collectSandboxRuntime(): Promise<RuntimeUpload[]> {
     uploads.push({
       path: path.posix.join(SANDBOX_RUNTIME_ROOT, worker),
       content: await readFile(
-        path.join(/* turbopackIgnore: true */ appRoot, 'lib', 'agent', path.basename(worker)),
+        path.join(/* turbopackIgnore: true */ appRoot, worker),
       ),
     })
   }

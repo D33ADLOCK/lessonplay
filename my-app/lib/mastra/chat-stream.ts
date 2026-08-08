@@ -50,22 +50,34 @@ export function toChatStreamResponse(
   result: MastraModelOutput,
   onDone: () => Promise<void>,
 ) {
+  let closed = false
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      controller.enqueue(encode({ type: 'start', messageId: result.messageId }))
+      const enqueue = (event: ChatStreamEvent) => {
+        if (!closed) controller.enqueue(encode(event))
+      }
+
+      enqueue({ type: 'start', messageId: result.messageId })
 
       try {
         for await (const chunk of result.fullStream) {
+          if (closed) break
           const event = eventForChunk(chunk)
-          if (event) controller.enqueue(encode(event))
+          if (event) enqueue(event)
         }
-        controller.enqueue(encode({ type: 'finish' }))
+        enqueue({ type: 'finish' })
       } catch (error) {
-        controller.enqueue(encode({ type: 'error', error: errorMessage(error) }))
+        enqueue({ type: 'error', error: errorMessage(error) })
       } finally {
         await onDone().catch(() => {})
-        controller.close()
+        if (!closed) {
+          closed = true
+          controller.close()
+        }
       }
+    },
+    cancel() {
+      closed = true
     },
   })
 

@@ -27,6 +27,7 @@ async function main() {
     'apt-get update && apt-get install -y --no-install-recommends s3fs fuse3 sudo && rm -rf /var/lib/apt/lists/*',
     `mkdir -p '${SANDBOX_RUNTIME_ROOT}' && printf '%s' '${packageJson}' | base64 -d > '${SANDBOX_RUNTIME_ROOT}/package.json'`,
     `cd '${SANDBOX_RUNTIME_ROOT}' && npm install --ignore-scripts --no-audit --no-fund --omit=dev`,
+    `printf '%s' '${SANDBOX_RUNTIME_VERSION}' > '${SANDBOX_RUNTIME_ROOT}/.lessonplay-runtime-version'`,
   )
   const snapshot = await daytona.snapshot.create(
     {

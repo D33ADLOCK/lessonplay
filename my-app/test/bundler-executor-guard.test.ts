@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { resetReleaseConfigurationForTest, UnsafeExecutorError } from '@/lib/config/release-configuration'
 import { bundleLearnLoopDraft } from '@/lib/agent/learn-loop-bundler'
@@ -20,6 +20,7 @@ const PRODUCTION_ENV: Record<string, string> = {
   POSTGRES_URL: 'postgres://prod',
   XAI_API_KEY: 'xai-prod',
   DAYTONA_API_KEY: 'daytona-prod',
+  DAYTONA_NETWORK_ALLOW_LIST: '203.0.113.0/24',
   UPSTASH_REDIS_REST_URL: 'https://redis.example',
   UPSTASH_REDIS_REST_TOKEN: 'redis-prod',
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_live',
@@ -36,14 +37,12 @@ describe('bundleLearnLoopDraft executor guard', () => {
   beforeEach(() => {
     resetReleaseConfigurationForTest()
     for (const [key, value] of Object.entries(PRODUCTION_ENV)) {
-      process.env[key] = value
+      vi.stubEnv(key, value)
     }
   })
 
   afterEach(() => {
-    for (const key of Object.keys(PRODUCTION_ENV)) {
-      delete process.env[key]
-    }
+    vi.unstubAllEnvs()
     resetReleaseConfigurationForTest()
   })
 

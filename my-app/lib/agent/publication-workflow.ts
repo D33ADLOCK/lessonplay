@@ -410,6 +410,19 @@ export function createPublicationWorkflow({
             // The failure itself may be a database outage. Do not replace the
             // useful original error with a second failure from bookkeeping.
             console.error('Failed to record publication failure', recordError)
+            if (abandonedObjectKeys.length > 0) {
+              try {
+                await store.recordAbandonedObjects({
+                  chatId: request.chatId,
+                  objectKeys: abandonedObjectKeys,
+                })
+              } catch (fallbackError) {
+                console.error(
+                  'Failed to record abandoned publication objects',
+                  fallbackError,
+                )
+              }
+            }
           }
         } else if (abandonedObjectKeys.length > 0) {
           // The attempt died before a row existed, so `markFailed` has nothing
@@ -575,6 +588,9 @@ export function createPublicationWorkflow({
         try {
           const upload = await uploadHtml({ chatId: request.chatId, html })
           demoUrl = upload.url
+          if (upload.path && !abandonedObjectKeys.includes(upload.path)) {
+            abandonedObjectKeys = [...abandonedObjectKeys, upload.path]
+          }
         } catch (error) {
           return fail('uploading', error)
         }

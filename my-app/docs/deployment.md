@@ -60,8 +60,11 @@ Names only; the values are secrets and live in the dashboard.
 - `DAYTONA_API_URL` (optional)
 - `DAYTONA_TARGET` (optional)
 - `DAYTONA_SNAPSHOT` (optional, recommended to avoid per-sandbox runtime install)
-- `DAYTONA_NETWORK_ALLOW_LIST` (optional comma-separated CIDRs; R2 must remain reachable)
+- `DAYTONA_NETWORK_ALLOW_LIST` (required in preview/production; comma-separated R2 CIDRs)
 - `MASTRA_DB_SCHEMA` (optional; defaults to `mastra`)
+
+Local smoke tests may omit the allow list while diagnosing R2 connectivity.
+Hosted generation fails configuration validation when it is missing or blank.
 
 **Daily generation quota (Upstash Redis)**
 - `UPSTASH_REDIS_REST_URL`

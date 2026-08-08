@@ -14,6 +14,7 @@ import {
   validateAttachmentFile,
 } from "@/lib/client/upload-attachment";
 import { cn } from "@/lib/utils";
+import type { ChatStatus } from "@/lib/mastra/use-chat";
 import {
   ArrowUpIcon,
   FileIcon,
@@ -27,8 +28,6 @@ import type {
   KeyboardEventHandler,
 } from "react";
 import { Children, useCallback, useRef } from "react";
-
-type ChatStatus = "ready" | "submitted" | "streaming" | "error";
 
 // SessionStorage utilities for prompt persistence
 const PROMPT_STORAGE_KEY = "lessonplay-prompt-data";

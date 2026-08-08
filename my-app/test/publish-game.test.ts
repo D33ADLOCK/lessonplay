@@ -437,6 +437,7 @@ describe('PublicationWorkflow', () => {
     const markFailed = vi.fn(async () => {
       throw recordError
     })
+    const recordAbandonedObjects = vi.fn(store.recordAbandonedObjects)
     const workflow = createPublicationWorkflow({
       store: {
         ...store,
@@ -444,8 +445,9 @@ describe('PublicationWorkflow', () => {
           throw commitError
         }),
         markFailed,
+        recordAbandonedObjects,
       },
-      uploadHtml: vi.fn(async () => ({ url: DEMO_URL })),
+      uploadHtml: vi.fn(async () => ({ url: DEMO_URL, path: 'chat-workflow/a.html' })),
     })
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 
@@ -459,6 +461,10 @@ describe('PublicationWorkflow', () => {
         cause: commitError,
       })
       expect(markFailed).toHaveBeenCalledOnce()
+      expect(recordAbandonedObjects).toHaveBeenCalledWith({
+        chatId: WORKFLOW_CHAT,
+        objectKeys: ['chat-workflow/a.html'],
+      })
       expect(consoleError).toHaveBeenCalledWith(
         'Failed to record publication failure',
         recordError,

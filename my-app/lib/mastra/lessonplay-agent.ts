@@ -18,26 +18,31 @@ export async function createLessonPlayAgent({
   chatId: string
 }) {
   const session = createChatWorkspace({ clerkUserId, chatId })
-  await session.workspace.init()
+  try {
+    await session.workspace.init()
 
-  const agent = new Agent({
-    id: `lessonplay-${chatId}`,
-    name: 'LessonPlay game creator',
-    instructions: SYSTEM_PROMPT,
-    model: `xai/${process.env.XAI_MODEL?.trim() || DEFAULT_XAI_MODEL}`,
-    memory: getLessonPlayMemory().memory,
-    workspace: session.workspace,
-    skills: LESSONPLAY_SKILLS,
-    tools: createGameTools({
-      chatId,
-      clerkUserId,
-      buildSandbox: createDaytonaBuildSandbox(session),
-    }),
-    defaultOptions: {
-      maxSteps: 64,
-      modelSettings: { maxOutputTokens: 24_000 },
-    },
-  })
+    const agent = new Agent({
+      id: `lessonplay-${chatId}`,
+      name: 'LessonPlay game creator',
+      instructions: SYSTEM_PROMPT,
+      model: `xai/${process.env.XAI_MODEL?.trim() || DEFAULT_XAI_MODEL}`,
+      memory: getLessonPlayMemory().memory,
+      workspace: session.workspace,
+      skills: LESSONPLAY_SKILLS,
+      tools: createGameTools({
+        chatId,
+        clerkUserId,
+        buildSandbox: createDaytonaBuildSandbox(session),
+      }),
+      defaultOptions: {
+        maxSteps: 64,
+        modelSettings: { maxOutputTokens: 24_000 },
+      },
+    })
 
-  return { agent, ...session }
+    return { agent, ...session }
+  } catch (error) {
+    await session.workspace.destroy().catch(() => {})
+    throw error
+  }
 }

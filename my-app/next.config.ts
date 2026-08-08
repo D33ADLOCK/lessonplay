@@ -7,7 +7,7 @@ const nextConfig: NextConfig = {
   // microVM. These files are read dynamically, so include them explicitly in
   // the server trace instead of asking Turbopack to infer a broad filesystem.
   outputFileTracingIncludes: {
-    '/*': [
+    '/api/chat': [
       './lib/agent/*.mjs',
       './node_modules/@learn-loop/core/package.json',
       './node_modules/@learn-loop/core/src/**/*',

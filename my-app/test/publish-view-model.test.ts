@@ -41,4 +41,44 @@ describe('toPublishViewModel', () => {
       state: 'output-available',
     }))).toBeUndefined()
   })
+
+  it('reports execution errors and missing preview URLs', () => {
+    expect(toPublishViewModel(toolPart({
+      type: 'tool-publishLearnLoopGame',
+      toolCallId: 'threw',
+      state: 'output-error',
+      errorText: 'sandbox timed out',
+    }))).toMatchObject({ status: 'failed', error: 'sandbox timed out' })
+
+    expect(toPublishViewModel(toolPart({
+      type: 'tool-publishLearnLoopGame',
+      toolCallId: 'unknown',
+      state: 'output-error',
+    }))).toMatchObject({
+      status: 'failed',
+      error: 'The publisher returned an unknown error.',
+    })
+
+    expect(toPublishViewModel(toolPart({
+      type: 'tool-publishLearnLoopGame',
+      toolCallId: 'no-url',
+      state: 'output-available',
+      output: { ok: true },
+    }))).toMatchObject({
+      status: 'failed',
+      error: 'Publishing completed without a preview URL.',
+    })
+  })
+
+  it('keeps old published previews readable after the Mastra migration', () => {
+    expect(toPublishViewModel(toolPart({
+      type: 'tool-publishGame',
+      toolCallId: 'legacy',
+      state: 'output-available',
+      output: { demoUrl: 'https://cdn.example/legacy.html' },
+    }))).toMatchObject({
+      status: 'succeeded',
+      demoUrl: 'https://cdn.example/legacy.html',
+    })
+  })
 })

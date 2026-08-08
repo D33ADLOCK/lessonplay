@@ -17,6 +17,7 @@ function productionEnv(overrides: Record<string, string | undefined> = {}) {
     POSTGRES_URL: 'postgres://prod',
     XAI_API_KEY: 'xai-prod',
     DAYTONA_API_KEY: 'daytona-prod',
+    DAYTONA_NETWORK_ALLOW_LIST: '203.0.113.0/24',
     UPSTASH_REDIS_REST_URL: 'https://redis.example',
     UPSTASH_REDIS_REST_TOKEN: 'redis-prod',
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_live',
@@ -46,10 +47,17 @@ describe('runtime mode resolution', () => {
     expect(resolveReleaseConfiguration(productionEnv()).mode).toBe('production')
   })
 
-  it('lets RELEASE_MODE override the derived mode', () => {
-    expect(resolveReleaseConfiguration({ RELEASE_MODE: 'local', VERCEL_ENV: 'production' }).mode).toBe(
-      'local',
-    )
+  it('does not let RELEASE_MODE lower Vercel\'s security mode', () => {
+    expect(resolveReleaseConfiguration({
+      ...productionEnv(),
+      RELEASE_MODE: 'local',
+      VERCEL_ENV: 'production',
+    }).mode).toBe('production')
+    expect(resolveReleaseConfiguration({
+      RELEASE_MODE: 'local',
+      VERCEL_ENV: 'preview',
+      ...hostedSecrets(),
+    }).mode).toBe('preview')
   })
 })
 
@@ -73,7 +81,11 @@ describe('required configuration (fail closed)', () => {
     let caught: unknown
     try {
       resolveReleaseConfiguration(
-        productionEnv({ XAI_API_KEY: undefined, R2_BUCKET_NAME: '   ' }),
+        productionEnv({
+          XAI_API_KEY: undefined,
+          DAYTONA_NETWORK_ALLOW_LIST: '   ',
+          R2_BUCKET_NAME: '   ',
+        }),
       )
     } catch (error) {
       caught = error
@@ -82,6 +94,7 @@ describe('required configuration (fail closed)', () => {
     expect(caught).toBeInstanceOf(ReleaseConfigurationError)
     const failure = caught as ReleaseConfigurationError
     expect(failure.missing).toContain('XAI_API_KEY')
+    expect(failure.missing).toContain('DAYTONA_NETWORK_ALLOW_LIST')
     expect(failure.missing).toContain('R2_BUCKET_NAME')
     // A named failure must not leak a secret value.
     expect(failure.message).not.toContain('xai-prod')
@@ -89,6 +102,12 @@ describe('required configuration (fail closed)', () => {
 
   it('does not require secrets in local development', () => {
     expect(() => resolveReleaseConfiguration({})).not.toThrow()
+  })
+
+  it('rejects malformed hosted network allow lists', () => {
+    expect(() => resolveReleaseConfiguration(productionEnv({
+      DAYTONA_NETWORK_ALLOW_LIST: 'not-a-cidr',
+    }))).toThrowError(ReleaseConfigurationError)
   })
 })
 
@@ -149,6 +168,7 @@ function hostedSecrets() {
     POSTGRES_URL: 'postgres://dev',
     XAI_API_KEY: 'xai-dev',
     DAYTONA_API_KEY: 'daytona-dev',
+    DAYTONA_NETWORK_ALLOW_LIST: '203.0.113.0/24',
     UPSTASH_REDIS_REST_URL: 'https://redis.example',
     UPSTASH_REDIS_REST_TOKEN: 'redis-dev',
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test',

@@ -48,4 +48,25 @@ describe('Mastra chat stream', () => {
     ])
     expect(cleanup).toHaveBeenCalledOnce()
   })
+
+  it('reports stream failures and still runs cleanup', async () => {
+    const cleanup = vi.fn().mockResolvedValue(undefined)
+    const result = {
+      messageId: 'assistant-error',
+      fullStream: new ReadableStream({
+        start(controller) {
+          controller.error(new Error('model disconnected'))
+        },
+      }),
+    }
+
+    const response = toChatStreamResponse(result as never, cleanup)
+    const events = (await response.text()).trim().split('\n').map((line) => JSON.parse(line))
+
+    expect(events).toEqual([
+      { type: 'start', messageId: 'assistant-error' },
+      { type: 'error', error: 'model disconnected' },
+    ])
+    expect(cleanup).toHaveBeenCalledOnce()
+  })
 })

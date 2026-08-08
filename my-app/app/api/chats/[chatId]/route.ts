@@ -2,7 +2,7 @@ import { auth } from '@clerk/nextjs/server'
 import { NextRequest, NextResponse } from 'next/server'
 
 import type { ChatMessage } from '@/lib/mastra/chat-message'
-import { getLessonPlayMemory, listLessonPlayMessages } from '@/lib/mastra/memory'
+import { listLessonPlayMessages } from '@/lib/mastra/memory'
 import {
   getChatMetadata,
   getLatestGameVersion,
@@ -11,6 +11,7 @@ import {
 import { deleteChatAndEnqueueStorageCleanup } from '@/lib/db/storage-cleanup'
 import {
   enumerateChatStorage,
+  scheduleMastraMemoryCleanup,
   scheduleChatStorageCleanup,
 } from '@/lib/storage-reconciler-runtime'
 
@@ -190,9 +191,7 @@ export async function DELETE(
     return NextResponse.json({ error: 'Chat not found' }, { status: 404 })
   }
 
-  await getLessonPlayMemory().memory.deleteThread(chatId).catch((error) => {
-    console.error(`Failed to delete Mastra memory for chat ${chatId}`, error)
-  })
+  scheduleMastraMemoryCleanup(chatId)
 
   // Only now that the chat is really gone is it safe to queue its objects for
   // removal. Scheduling is one bounded write; the deletions themselves run

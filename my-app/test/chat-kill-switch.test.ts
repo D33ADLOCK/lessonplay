@@ -43,6 +43,7 @@ vi.mock('@/lib/mastra/memory', () => ({
   listLessonPlayMessages: vi.fn().mockResolvedValue([]),
 }))
 vi.mock('@/lib/agent/validate-chat-request', () => ({
+  MAX_PAYLOAD_BYTES: 2_000_000,
   validateChatRequest: (...args: unknown[]) => validateChatRequest(...args),
 }))
 vi.mock('@/lib/agent/generation-limiter', () => ({
@@ -61,7 +62,11 @@ import { resetReleaseConfigurationForTest } from '@/lib/config/release-configura
 import { POST } from '@/app/api/chat/route'
 
 function fakeRequest(body: unknown) {
-  return { json: async () => body } as unknown as Parameters<typeof POST>[0]
+  return {
+    headers: new Headers(),
+    json: async () => body,
+    signal: new AbortController().signal,
+  } as unknown as Parameters<typeof POST>[0]
 }
 
 describe('POST /api/chat kill switch', () => {
@@ -94,7 +99,7 @@ describe('POST /api/chat kill switch', () => {
     process.env.GENERATION_ENABLED = 'false'
     resetReleaseConfigurationForTest()
 
-    const response = await POST(fakeRequest({ messages: [] }))
+    const response = await POST(fakeRequest({ message: null }))
 
     expect(response.status).toBe(503)
     expect(createChat).not.toHaveBeenCalled()
@@ -105,7 +110,7 @@ describe('POST /api/chat kill switch', () => {
     process.env.GENERATION_ENABLED = 'off'
     resetReleaseConfigurationForTest()
 
-    const response = await POST(fakeRequest({ messages: [{ id: 'm1', role: 'user' }] }))
+    const response = await POST(fakeRequest({ message: { id: 'm1', role: 'user' } }))
 
     expect(response.status).toBe(503)
     expect(agentStream).not.toHaveBeenCalled()

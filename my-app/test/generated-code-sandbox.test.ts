@@ -85,6 +85,23 @@ describe('generated-code sandbox adapter contract', () => {
     await rm(tempParentDir, { recursive: true, force: true })
   })
 
+  it('rejects project paths outside the materialised build directory', async () => {
+    const sandbox = createFakeSandbox(async () => ({
+      ok: true,
+      exitCode: 0,
+      stdout: '',
+      stderr: '',
+      durationMs: 0,
+    }))
+
+    await expect(sandbox.openBuild({
+      project: { '../escape.txt': 'nope' },
+      limits: GENERATED_CODE_SANDBOX_LIMITS,
+      tempParentDir,
+    })).rejects.toThrow('Refusing to write outside the build directory')
+    await expect(listTempLearnLoopBuildDirs(tempParentDir)).resolves.toEqual([])
+  })
+
   // Story 11: one enforced boundary for all generated-code execution.
   it('routes both the publish gate and the bundler through the adapter', async () => {
     const { adapter, calls } = recordingSandbox(createLocalChildProcessSandbox())

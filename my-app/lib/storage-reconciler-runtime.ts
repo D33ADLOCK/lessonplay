@@ -22,7 +22,11 @@ import { after } from 'next/server'
 import {
   createDatabaseStorageCleanupJournal,
   createDatabaseStorageReconcilerCatalog,
+  listMastraMemoryCleanupTasks,
+  recordMastraMemoryCleanupFailure,
+  settleMastraMemoryCleanup,
 } from '@/lib/db/storage-cleanup'
+import { getLessonPlayMemory } from '@/lib/mastra/memory'
 import { deleteObject, listObjects } from '@/lib/storage'
 import {
   createStorageReconciler,
@@ -95,10 +99,45 @@ export async function scheduleChatStorageCleanup(
   return { scheduledObjectKeys: scheduled.objects.map((object) => object.objectKey) }
 }
 
+async function deleteQueuedMastraThread(chatId: string) {
+  try {
+    await getLessonPlayMemory().memory.deleteThread(chatId)
+    await settleMastraMemoryCleanup(chatId)
+    return true
+  } catch (error) {
+    await recordMastraMemoryCleanupFailure(
+      chatId,
+      error instanceof Error ? error.message : 'Mastra thread deletion failed',
+    ).catch((recordError) => {
+      console.error(`Failed to record Mastra cleanup failure for chat ${chatId}`, recordError)
+    })
+    console.error(`Failed to delete Mastra memory for chat ${chatId}`, error)
+    return false
+  }
+}
+
+/** Run the already-durable Mastra tombstone after the delete response. */
+export function scheduleMastraMemoryCleanup(chatId: string) {
+  after(() => deleteQueuedMastraThread(chatId))
+}
+
+async function reconcileMastraMemoryCleanup(limit = 100) {
+  const tasks = await listMastraMemoryCleanupTasks(limit)
+  let deleted = 0
+  for (const task of tasks) {
+    if (await deleteQueuedMastraThread(task.chatId)) deleted += 1
+  }
+  return { attempted: tasks.length, deleted }
+}
+
 /**
  * The sweep: retry journalled failures, consume the publication workflow's
  * abandoned-attempt records, and delete objects whose chat no longer exists.
  */
 export async function runStorageReconciliation(options?: { limit?: number }) {
-  return getStorageReconciler().reconcile(options)
+  const [storage, mastraMemory] = await Promise.all([
+    getStorageReconciler().reconcile(options),
+    reconcileMastraMemoryCleanup(options?.limit),
+  ])
+  return { ...storage, mastraMemory }
 }

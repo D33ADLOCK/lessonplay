@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type {
   ChatMessage,
@@ -13,6 +13,8 @@ type SendMessage = {
   text: string
   metadata?: Record<string, unknown>
 }
+
+export type ChatStatus = 'ready' | 'submitted' | 'streaming' | 'error'
 
 function updateAssistant(
   messages: ChatMessage[],
@@ -56,9 +58,15 @@ export function useMastraChat({
   initialMessages: ChatMessage[]
 }) {
   const [messages, setMessages] = useState(initialMessages)
-  const [status, setStatus] = useState<'ready' | 'submitted' | 'streaming'>('ready')
+  const [status, setStatus] = useState<ChatStatus>('ready')
+  const activeRequest = useRef<AbortController | null>(null)
+
+  useEffect(() => () => activeRequest.current?.abort(), [])
 
   const sendMessage = useCallback(async ({ text, metadata }: SendMessage) => {
+    activeRequest.current?.abort()
+    const abortController = new AbortController()
+    activeRequest.current = abortController
     const userMessage: ChatMessage = {
       id: crypto.randomUUID(),
       role: 'user',
@@ -68,21 +76,42 @@ export function useMastraChat({
     setMessages((current) => [...current, userMessage])
     setStatus('submitted')
 
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+    let deltaTimer: ReturnType<typeof setTimeout> | undefined
+    const pendingDeltas: Array<{ type: 'text' | 'reasoning'; delta: string }> = []
+    const flushDeltas = () => {
+      if (deltaTimer) clearTimeout(deltaTimer)
+      deltaTimer = undefined
+      if (pendingDeltas.length === 0 || !assistantId) return
+      const deltas = pendingDeltas.splice(0)
+      setMessages((current) => updateAssistant(current, assistantId, (parts) =>
+        deltas.reduce(
+          (updated, delta) => appendText(updated, delta.type, delta.delta),
+          parts,
+        ),
+      ))
+    }
+    const queueDelta = (type: 'text' | 'reasoning', delta: string) => {
+      pendingDeltas.push({ type, delta })
+      deltaTimer ??= setTimeout(flushDeltas, 50)
+    }
+    let assistantId = ''
+
     try {
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chatId, message: userMessage }),
+        signal: abortController.signal,
       })
       if (!response.ok || !response.body) {
         const body = await response.json().catch(() => null)
         throw new Error(body?.error || 'Generation failed.')
       }
 
-      const reader = response.body.getReader()
+      reader = response.body.getReader()
       const decoder = new TextDecoder()
       let buffer = ''
-      let assistantId = ''
 
       while (true) {
         const { value, done } = await reader.read()
@@ -101,18 +130,11 @@ export function useMastraChat({
             ])
             setStatus('streaming')
           } else if (event.type === 'text-delta') {
-            setMessages((current) => updateAssistant(
-              current,
-              assistantId,
-              (parts) => appendText(parts, 'text', event.delta),
-            ))
+            queueDelta('text', event.delta)
           } else if (event.type === 'reasoning-delta') {
-            setMessages((current) => updateAssistant(
-              current,
-              assistantId,
-              (parts) => appendText(parts, 'reasoning', event.delta),
-            ))
+            queueDelta('reasoning', event.delta)
           } else if (event.type === 'tool-input') {
+            flushDeltas()
             setMessages((current) => updateAssistant(current, assistantId, (parts) =>
               upsertTool(parts, {
                 type: `tool-${event.toolName}`,
@@ -122,6 +144,7 @@ export function useMastraChat({
               }),
             ))
           } else if (event.type === 'tool-output') {
+            flushDeltas()
             setMessages((current) => updateAssistant(current, assistantId, (parts) =>
               upsertTool(parts, {
                 type: `tool-${event.toolName}`,
@@ -131,6 +154,7 @@ export function useMastraChat({
               }),
             ))
           } else if (event.type === 'tool-error') {
+            flushDeltas()
             setMessages((current) => updateAssistant(current, assistantId, (parts) =>
               upsertTool(parts, {
                 type: `tool-${event.toolName}`,
@@ -145,14 +169,22 @@ export function useMastraChat({
         }
         if (done) break
       }
+      flushDeltas()
     } catch (error) {
+      if (abortController.signal.aborted) return
       const text = error instanceof Error ? error.message : 'Generation failed.'
       setMessages((current) => [
         ...current,
         { id: crypto.randomUUID(), role: 'assistant', parts: [{ type: 'text', text }] },
       ])
     } finally {
-      setStatus('ready')
+      if (deltaTimer) clearTimeout(deltaTimer)
+      if (!abortController.signal.aborted) flushDeltas()
+      await reader?.cancel().catch(() => {})
+      if (activeRequest.current === abortController) {
+        activeRequest.current = null
+        setStatus('ready')
+      }
     }
   }, [chatId])
 

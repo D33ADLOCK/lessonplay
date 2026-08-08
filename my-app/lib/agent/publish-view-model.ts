@@ -6,8 +6,11 @@ import {
 } from '@/lib/mastra/chat-message'
 
 export const PUBLISH_LEARN_LOOP_GAME_TOOL = 'publishLearnLoopGame'
+const LEGACY_PUBLISH_GAME_TOOL = 'publishGame'
 
-export type PublishToolName = typeof PUBLISH_LEARN_LOOP_GAME_TOOL
+export type PublishToolName =
+  | typeof PUBLISH_LEARN_LOOP_GAME_TOOL
+  | typeof LEGACY_PUBLISH_GAME_TOOL
 
 export type PublishViewModel = {
   tool: PublishToolName
@@ -18,7 +21,7 @@ export type PublishViewModel = {
 }
 
 function isPublishToolName(toolName: string): toolName is PublishToolName {
-  return toolName === PUBLISH_LEARN_LOOP_GAME_TOOL
+  return toolName === PUBLISH_LEARN_LOOP_GAME_TOOL || toolName === LEGACY_PUBLISH_GAME_TOOL
 }
 
 function readStringProperty(value: unknown, property: string) {

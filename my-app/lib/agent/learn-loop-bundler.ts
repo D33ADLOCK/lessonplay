@@ -245,7 +245,7 @@ async function runViteBundleWorker({
   outputPath: string
 }) {
   const result = await runSealedWorker({
-    run: build.run,
+    run: (request) => build.run(request),
     label: 'game bundler',
     entry: path.join(build.appRoot, 'lib', 'agent', 'learn-loop-bundler-worker.mjs'),
     payload: {
@@ -293,7 +293,7 @@ async function extractDraftObservation({
   limits: SandboxLimits
 }): Promise<DraftObservation> {
   const result = await runSealedWorker({
-    run: build.run,
+    run: (request) => build.run(request),
     label: 'publish gate',
     entry: path.join(build.appRoot, 'lib', 'agent', 'learn-loop-extract-worker.mjs'),
     payload: {
@@ -339,7 +339,7 @@ async function judgeExtractedGames({
   limits: SandboxLimits
 }): Promise<PublishVerdict> {
   const result = await runSealedWorker({
-    run: build.run,
+    run: (request) => build.run(request),
     label: 'publish gate judge',
     entry: path.join(build.appRoot, 'lib', 'agent', 'learn-loop-judge-worker.mjs'),
     payload: { label: 'judge' },
@@ -557,7 +557,9 @@ export async function bundleLearnLoopDraft({
 
     return artifact.toString('utf8')
   } finally {
-    await build.close()
+    await build.close().catch((error) => {
+      console.error('Failed to close Learn Loop build', error)
+    })
   }
 }
 

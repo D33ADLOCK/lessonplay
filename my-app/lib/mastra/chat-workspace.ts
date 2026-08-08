@@ -65,7 +65,8 @@ export function createChatWorkspace(
     ephemeral: true,
     autoStopInterval: 5,
     autoDeleteInterval: 0,
-    // S3 FUSE must reach R2. With no allow-list, egress has to remain open.
+    // Hosted release validation requires this list. Local diagnostics may omit
+    // it temporarily when investigating R2 connectivity.
     networkBlockAll: Boolean(networkAllowList),
     networkAllowList: networkAllowList || undefined,
     env: {},
@@ -89,13 +90,25 @@ export function createChatWorkspace(
         [
           'sh',
           '-c',
-          `mkdir -p ${shellQuote(mountPath)} && mount --bind ${shellQuote(`${hiddenMountPath}/${prefix}`)} ${shellQuote(mountPath)} && rm -f ${shellQuote(credentialPath)} && chown root:root ${shellQuote(hiddenMountRoot)} && chmod 700 ${shellQuote(hiddenMountRoot)}`,
+          `test -f ${shellQuote(credentialPath)} && mkdir -p ${shellQuote(mountPath)} && mount --bind ${shellQuote(`${hiddenMountPath}/${prefix}`)} ${shellQuote(mountPath)} && rm -f ${shellQuote(credentialPath)} && test ! -e ${shellQuote(credentialPath)} && chown root:root ${shellQuote(hiddenMountRoot)} && chmod 700 ${shellQuote(hiddenMountRoot)}`,
         ],
         { cwd: '/home/daytona' },
       )
-      return prepared.success
+      if (!prepared.success) {
+        return { success: false, error: prepared.stderr || prepared.stdout }
+      }
+
+      // Remove Daytona's bucket-wide S3 view after the chat prefix has its own
+      // bind mount. The generated-code process can then reach only /workspace.
+      await sandbox.unmount(hiddenMountPath)
+      const verified = await sandbox.executeCommand(
+        'sh',
+        ['-c', `test ! -e ${shellQuote(credentialPath)} && test ! -r ${shellQuote(`${hiddenMountPath}/${prefix}/.lessonplay-workspace`)}`],
+        { cwd: '/home/daytona' },
+      )
+      return verified.success
         ? { success: true }
-        : { success: false, error: prepared.stderr || prepared.stdout }
+        : { success: false, error: verified.stderr || verified.stdout }
     },
   })
 

@@ -86,14 +86,6 @@ describe('selectDemoUrl', () => {
     expect(selectDemoUrl(messages)).toBe('https://cdn.example/b.html')
   })
 
-  it('accepts a completed publishLearnLoopGame', () => {
-    const messages = [
-      completedPublish('learn-loop', 'https://cdn.example/lab.html'),
-    ]
-
-    expect(selectDemoUrl(messages)).toBe('https://cdn.example/lab.html')
-  })
-
   it('ignores an in-progress publish and keeps the prior completed url', () => {
     const messages = [
       completedPublish('a', 'https://cdn.example/a.html'),

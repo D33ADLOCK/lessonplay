@@ -40,9 +40,9 @@ import { readFileSync, unlinkSync, writeSync as fsWriteSync } from 'node:fs'
  * a backend cannot give the worker a real stdin.
  *
  * A local child process reads the request off **stdin** — the one channel a
- * harness can drain and close before evaluating anything untrusted. Vercel
- * Sandbox's `runCommand` exposes no stdin, so the isolated adapter writes the
- * request to a file inside the microVM and names it here. The *name* is not a
+ * harness can drain and close before evaluating anything untrusted. Daytona's
+ * `runWorker` adapter writes the request to a file inside the sandbox and
+ * names it here. The *name* is not a
  * secret; the key inside the file is, and `readGateChannelRequest` unlinks the
  * file the instant it has read it — before a single generated module is
  * resolved — so the drain-once property is preserved: no generated code that
@@ -157,7 +157,8 @@ export function openGateEnvelope(key, output) {
  * @returns {Promise<{ key: string, [k: string]: unknown } | null>}
  */
 export async function readGateChannelRequest() {
-  const raw = readRequestFile() ?? (await readStdin())
+  const requestPath = process.env[GATE_CHANNEL_REQUEST_PATH_ENV]
+  const raw = requestPath ? readRequestFile(requestPath) : await readStdin()
 
   let request
   try {
@@ -174,16 +175,12 @@ export async function readGateChannelRequest() {
  * and the unlink happen here, at worker startup, before any generated module is
  * imported. Returns `null` when no file was declared (the local stdin path) or
  * when it cannot be read, which makes the run unreportable and therefore
- * refused.
+ * refused. Stdin is used only when no file was declared.
  *
+ * @param {string} requestPath
  * @returns {string | null}
  */
-function readRequestFile() {
-  const requestPath = process.env[GATE_CHANNEL_REQUEST_PATH_ENV]
-  if (!requestPath) {
-    return null
-  }
-
+function readRequestFile(requestPath) {
   try {
     const raw = readFileSync(requestPath, 'utf8')
     return raw
